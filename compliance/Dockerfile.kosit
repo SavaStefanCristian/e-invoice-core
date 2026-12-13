@@ -1,0 +1,15 @@
+FROM eclipse-temurin:21-jre-alpine
+
+RUN addgroup -S kosit && adduser -S kosit -G kosit \
+    && mkdir -p /opt/kosit /config \
+    && chown -R kosit:kosit /opt/kosit /config
+
+USER kosit
+WORKDIR /opt/kosit
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=5s --timeout=3s --start-period=15s --retries=10 \
+    CMD wget -q --spider http://127.0.0.1:8080/server/health || exit 1
+
+ENTRYPOINT ["java", "-Xmx512m", "-jar", "/opt/kosit/validator-standalone.jar"]

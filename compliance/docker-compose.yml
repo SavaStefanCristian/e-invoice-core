@@ -1,0 +1,76 @@
+x-kosit-service: &kosit-service
+  build:
+    context: .
+    dockerfile: Dockerfile.kosit
+  command:
+    - "-s"
+    - "/config/scenarios.xml"
+    - "-r"
+    - "/config"
+    - "-D"
+    - "-G"
+    - "-H"
+    - "0.0.0.0"
+    - "-P"
+    - "8080"
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  # EN 16931 (CII + UBL) & XRechnung 3.0.2 (CII + UBL)
+  kosit-xrechnung:
+    <<: *kosit-service
+    volumes:
+      - ./cache/validator-standalone.jar:/opt/kosit/validator-standalone.jar:ro
+      - ./cache/xrechnung:/config:ro
+    ports:
+      - "127.0.0.1:8081:8080"
+
+  # Factur-X 1.09.2 / ZUGFeRD 2.5.2 (isolated daemon prevents KoSIT #122 EN 16931 matcher collision)
+  kosit-facturx:
+    <<: *kosit-service
+    volumes:
+      - ./cache/validator-standalone.jar:/opt/kosit/validator-standalone.jar:ro
+      - ./cache/facturx:/config:ro
+    ports:
+      - "127.0.0.1:8082:8080"
+
+  # Peppol BIS Billing 3.0.21 (start with: docker compose -f compliance/docker-compose.yml --profile peppol up -d)
+  kosit-peppol:
+    <<: *kosit-service
+    profiles: ["peppol"]
+    volumes:
+      - ./cache/validator-standalone.jar:/opt/kosit/validator-standalone.jar:ro
+      - ./cache/peppol:/config:ro
+    ports:
+      - "127.0.0.1:8083:8080"
+
+  # PDF/A-3b structural compliance oracle (CI, template publish gate, & strict/inbound checks only)
+  verapdf:
+    image: verapdf/rest:v1.30.4
+    environment:
+      JAVA_OPTS: "-Xmx512M"
+      VERAPDF_MAX_FILE_SIZE: "10"
+    ports:
+      - "127.0.0.1:8084:8080"
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "wget -qO- http://127.0.0.1:8080/api/info >/dev/null 2>&1 || curl -fsS http://127.0.0.1:8080/api/info >/dev/null 2>&1 || exit 1",
+        ]
+      interval: 5s
+      timeout: 3s
+      start_period: 20s
+      retries: 10
