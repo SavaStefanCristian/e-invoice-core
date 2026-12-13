@@ -1,0 +1,38 @@
+# Keep .agents/ and Cargo.lock committed!
+
+# Rust build, backup, debug, and coverage artifacts
+/target/
+**/*.rs.bk
+*.pdb
+*.profraw
+*.profdata
+/coverage/
+tarpaulin-report.*
+lcov.info
+
+# Downloaded compliance bundles, validator caches & oracle logs
+/compliance/cache/
+/compliance/bundles/
+/compliance/logs/
+*.jar
+*.zip
+*.tar.gz
+
+# Temporary generated test outputs (keep synthetic fixtures under /fixtures/)
+/tmp/
+/out/
+*.tmp.pdf
+*.tmp.xml
+*.tmp.svg
+
+# Environment & local secrets
+.env
+.env.*
+!.env.example
+
+# Editor & OS metadata
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

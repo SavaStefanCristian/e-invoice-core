@@ -1,0 +1,97 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Weekly advisory & dependency check (Mondays 06:00 UTC)
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Format, Clippy, Docs & Unit Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      # Automatically installs the exact channel & components pinned in rust-toolchain.toml
+      - name: Activate pinned Rust toolchain
+        run: rustup show active-toolchain
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: check
+          cache-on-failure: true
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (all targets, warnings denied)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Pure-Rust unit & Tier-1 tests
+        run: cargo test --workspace --exclude compliance-tests --locked
+
+      - name: Check rustdoc builds cleanly
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --workspace --no-deps --locked
+
+  deny:
+    name: Licenses & Security Advisories
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+          arguments: --locked
+
+  compliance-oracle:
+    name: Compliance Oracle (KoSIT + veraPDF)
+    runs-on: ubuntu-latest
+    needs: [check]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Activate pinned Rust toolchain
+        run: rustup show active-toolchain
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: compliance-oracle
+          cache-on-failure: true
+
+      - name: Cache pinned compliance bundles
+        uses: actions/cache@v6
+        with:
+          path: compliance/cache
+          key: compliance-assets-${{ hashFiles('compliance/versions.lock', 'compliance/fetch-assets.sh') }}
+
+      - name: Fetch checksum-pinned compliance assets
+        run: ./compliance/fetch-assets.sh
+
+      - name: Start local KoSIT + veraPDF Docker oracle
+        run: docker compose -f compliance/docker-compose.yml up -d --build --wait
+
+      - name: Run compliance integration suite
+        run: cargo test -p compliance-tests --locked
+
+      - name: Tear down oracle containers
+        if: always()
+        run: docker compose -f compliance/docker-compose.yml down -v
