@@ -1,0 +1,120 @@
+{
+  "schema_version": "1.0",
+  "id": "INV-2026-00004",
+  "issue_date": "2026-10-18",
+  "due_date": "2026-11-17",
+  "delivery_date": "2026-10-18",
+  "type_code": "380",
+  "currency_code": "EUR",
+  "tax_currency_code": null,
+  "buyer_reference": "04011000-12345-67",
+  "purchase_order_reference": "PO-2026-004",
+  "contract_reference": null,
+  "billing_period": null,
+  "preceding_invoices": [],
+  "notes": [
+    {
+      "subject_code": null,
+      "text": "Not subject to VAT (small-business / out-of-scope supply)."
+    }
+  ],
+  "seller": {
+    "name": "Alpen Studio Kleinunternehmen",
+    "trading_name": null,
+    "vat_id": null,
+    "tax_registration_id": "12/345/67890",
+    "legal_registration_id": null,
+    "electronic_address": {
+      "scheme_id": "EM",
+      "value": "billing@alpen-example.invalid"
+    },
+    "address": {
+      "line1": "Bergweg 7",
+      "line2": null,
+      "city": "Augsburg",
+      "postal_code": "86150",
+      "country_subdivision": null,
+      "country_code": "DE"
+    },
+    "contact": {
+      "name": "Erika Musterfrau",
+      "phone": "+49 821 0000001",
+      "email": "billing@alpen-example.invalid"
+    }
+  },
+  "buyer": {
+    "name": "Helios Beratung AG",
+    "vat_id": null,
+    "legal_registration_id": null,
+    "electronic_address": {
+      "scheme_id": "EM",
+      "value": "ap@helios-example.invalid"
+    },
+    "address": {
+      "line1": "Beispielallee 42",
+      "line2": null,
+      "city": "Munich",
+      "postal_code": "80331",
+      "country_subdivision": null,
+      "country_code": "DE"
+    },
+    "contact": null
+  },
+  "payment": {
+    "means_code": "58",
+    "remittance_information": "INV-2026-00004",
+    "terms_description": "Net 30 days",
+    "credit_transfer": {
+      "iban": "DE89370400440532013000",
+      "account_name": "Alpen Studio Kleinunternehmen",
+      "bic": "COBADEFFXXX"
+    }
+  },
+  "document_allowances_charges": [],
+  "lines": [
+    {
+      "id": "1",
+      "quantity": "1",
+      "unit_code": "C62",
+      "net_amount": "750.00",
+      "price": {
+        "net_amount": "750.00",
+        "base_quantity": "1",
+        "base_quantity_unit_code": "C62"
+      },
+      "item": {
+        "name": "Design Template Package",
+        "description": "Out-of-scope VAT supply",
+        "seller_id": "SKU-TPL-01",
+        "standard_id": null
+      },
+      "tax": {
+        "category_code": "O",
+        "rate_percent": null
+      },
+      "allowances_charges": []
+    }
+  ],
+  "tax_breakdown": [
+    {
+      "category_code": "O",
+      "rate_percent": null,
+      "taxable_amount": "750.00",
+      "tax_amount": "0.00",
+      "exemption_reason": "Not subject to VAT",
+      "exemption_reason_code": "VATEX-EU-O"
+    }
+  ],
+  "totals": {
+    "line_net_total": "750.00",
+    "allowances_total": null,
+    "charges_total": null,
+    "tax_exclusive_amount": "750.00",
+    "tax_total": "0.00",
+    "tax_total_in_accounting_currency": null,
+    "tax_inclusive_amount": "750.00",
+    "prepaid_amount": null,
+    "rounding_amount": null,
+    "payable_amount": "750.00"
+  }
+}

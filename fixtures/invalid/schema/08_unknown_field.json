@@ -1,0 +1,127 @@
+{
+  "schema_version": "1.0",
+  "id": "INV-SCHEMA-UNKNOWN-FIELD",
+  "issue_date": "2026-10-15",
+  "due_date": "2026-11-14",
+  "delivery_date": "2026-10-15",
+  "type_code": "380",
+  "currency_code": "EUR",
+  "tax_currency_code": null,
+  "buyer_reference": "04011000-12345-67",
+  "purchase_order_reference": "PO-2026-001",
+  "contract_reference": null,
+  "billing_period": {
+    "start_date": "2026-10-01",
+    "end_date": "2026-10-31"
+  },
+  "preceding_invoices": [],
+  "notes": [
+    {
+      "subject_code": null,
+      "text": "Thank you for your business."
+    }
+  ],
+  "seller": {
+    "name": "Nordlicht Cloud GmbH",
+    "trading_name": null,
+    "vat_id": "DE999999999",
+    "tax_registration_id": null,
+    "legal_registration_id": {
+      "id": "HRB 123456",
+      "scheme_id": null
+    },
+    "electronic_address": {
+      "scheme_id": "EM",
+      "value": "billing@nordlicht-example.invalid"
+    },
+    "address": {
+      "line1": "Musterstrasse 1",
+      "line2": null,
+      "city": "Berlin",
+      "postal_code": "10115",
+      "country_subdivision": null,
+      "country_code": "DE"
+    },
+    "contact": {
+      "name": "Max Mustermann",
+      "phone": "+49 30 0000001",
+      "email": "billing@nordlicht-example.invalid"
+    }
+  },
+  "buyer": {
+    "name": "Helios Beratung AG",
+    "vat_id": "DE888888888",
+    "legal_registration_id": null,
+    "electronic_address": {
+      "scheme_id": "EM",
+      "value": "ap@helios-example.invalid"
+    },
+    "address": {
+      "line1": "Beispielallee 42",
+      "line2": null,
+      "city": "Munich",
+      "postal_code": "80331",
+      "country_subdivision": null,
+      "country_code": "DE"
+    },
+    "contact": null
+  },
+  "payment": {
+    "means_code": "58",
+    "remittance_information": "INV-2026-00001",
+    "terms_description": "Net 30 days",
+    "credit_transfer": {
+      "iban": "DE89370400440532013000",
+      "account_name": "Nordlicht Cloud GmbH",
+      "bic": "COBADEFFXXX"
+    }
+  },
+  "document_allowances_charges": [],
+  "lines": [
+    {
+      "id": "1",
+      "quantity": "10",
+      "unit_code": "HUR",
+      "net_amount": "1000.00",
+      "price": {
+        "net_amount": "100.00",
+        "base_quantity": "1",
+        "base_quantity_unit_code": "HUR"
+      },
+      "item": {
+        "name": "API Subscription - Growth Tier",
+        "description": "Monthly metered e-invoice compilation",
+        "seller_id": "SKU-GROWTH",
+        "standard_id": null
+      },
+      "tax": {
+        "category_code": "S",
+        "rate_percent": "19.00"
+      },
+      "allowances_charges": []
+    }
+  ],
+  "tax_breakdown": [
+    {
+      "category_code": "S",
+      "rate_percent": "19.00",
+      "taxable_amount": "1000.00",
+      "tax_amount": "190.00",
+      "exemption_reason": null,
+      "exemption_reason_code": null
+    }
+  ],
+  "totals": {
+    "line_net_total": "1000.00",
+    "allowances_total": null,
+    "charges_total": null,
+    "tax_exclusive_amount": "1000.00",
+    "tax_total": "190.00",
+    "tax_total_in_accounting_currency": null,
+    "tax_inclusive_amount": "1190.00",
+    "prepaid_amount": null,
+    "rounding_amount": null,
+    "payable_amount": "1190.00"
+  },
+  "unexpected_field": true
+}

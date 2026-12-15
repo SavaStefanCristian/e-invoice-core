@@ -1,6 +1,38 @@
-//! Canonical EN 16931 JSON schema, fixed-point decimal types, and versioned profile registry.
+//! Canonical EN 16931 JSON schema (`v1.0`), fixed-point decimal primitives,
+//! typed EN 16931 code lists, versioned profile registry, and JSON Schema export.
+//!
+//! All monetary, price, quantity, and percentage types are backed strictly by
+//! [`rust_decimal::Decimal`] and serialized exclusively as canonical base-10 JSON strings
+//! to eliminate IEEE-754 floating-point drift.
 
-/// Crate version constant verifying workspace wiring during bootstrap.
+#![deny(missing_docs)]
+
+pub mod codes;
+pub mod decimal;
+pub mod error;
+pub mod invoice;
+pub mod json_schema;
+pub mod profile;
+
+pub use codes::{
+    AllowanceChargeReasonCode, CountryCode, CurrencyCode, DocumentTypeCode,
+    ElectronicAddressScheme, IdentifierScheme, PaymentMeansCode, UnitCode, VatCategoryCode,
+    VatExemptionReasonCode,
+};
+pub use decimal::{Money, Quantity, Rate, UnitPrice};
+pub use error::{DecimalKind, SchemaError};
+pub use invoice::{
+    BillingPeriod, Buyer, Contact, CreditTransfer, DocumentAllowanceCharge, ElectronicAddress,
+    Invoice, InvoiceLine, InvoiceNote, Item, ItemPrice, LegalIdentifier, LineAllowanceCharge,
+    LineTax, MonetaryTotals, PaymentInstructions, PostalAddress, PrecedingInvoiceReference,
+    SchemaVersion, Seller, StandardItemIdentifier, TaxBreakdown,
+};
+pub use json_schema::{invoice_json_schema, invoice_json_schema_pretty, invoice_json_schema_value};
+pub use profile::{
+    HybridPdfSpec, ProfileId, ProfileOverlay, ProfileRegistry, ProfileSpec, XmlSyntax,
+};
+
+/// Crate version constant matching `Cargo.toml`.
 pub const CRATE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[cfg(test)]
