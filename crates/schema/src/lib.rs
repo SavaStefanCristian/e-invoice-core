@@ -9,6 +9,7 @@
 
 pub mod codes;
 pub mod decimal;
+pub mod diagnostic;
 pub mod error;
 pub mod invoice;
 pub mod json_schema;
@@ -20,6 +21,7 @@ pub use codes::{
     VatExemptionReasonCode,
 };
 pub use decimal::{Money, Quantity, Rate, UnitPrice};
+pub use diagnostic::{Diagnostic, DiagnosticSource, Severity, ValidationReport, ValidationTier};
 pub use error::{DecimalKind, SchemaError};
 pub use invoice::{
     BillingPeriod, Buyer, Contact, CreditTransfer, DocumentAllowanceCharge, ElectronicAddress,
