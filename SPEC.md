@@ -79,7 +79,7 @@ Profiles decouple canonical invoice semantics from target syntax and regulatory 
   - `Money` (all document totals, VAT breakdown amounts, line net amounts, allowance/charge amounts): max **2 decimal places** (`BR-DEC-*`).
   - `UnitPrice` (`BT-146`) and `Quantity` (`BT-129`, `BT-149`): no 2-decimal EN 16931 restriction; preserve exact caller scale up to 8 decimal places without silent truncation.
   - `Rate` (`BT-119`, `BT-152`, `BT-96`, `BT-103`, percentages): non-negative decimal percentage (e.g., `"19.00"`, `"7.5"`, `"0"`).
-- **Dates:** ISO 8601 calendar dates `YYYY-MM-DD` (`chrono::NaiveDate`). Serialized to CII format `102` (`YYYYMMDD`) and UBL `YYYY-MM-DD`.
+- **Dates:** ISO 8601 calendar dates `YYYY-MM-DD` (`jiff::civil::Date`). Serialized to CII format `102` (`YYYYMMDD`) and UBL `YYYY-MM-DD`.
 - **Validated Code Newtypes / Enums:**
   - Currency (`BT-5`, `BT-6`): ISO 4217 alpha-3 (`EUR`, `RON`, `PLN`, `SEK`, `DKK`, `CZK`, `HUF`, `CHF`, `GBP`, `USD`, etc.)
   - Country (`BT-40`, `BT-55`, `BT-80`): ISO 3166-1 alpha-2 (`DE`, `FR`, `BE`, `RO`, `NL`, `ES`, `SK`, `GR`, etc.)

@@ -1,0 +1,126 @@
+{
+  "schema_version": "1.0",
+  "id": "INV-2026-00003",
+  "issue_date": "2026-10-17",
+  "due_date": "2026-11-16",
+  "delivery_date": "2026-10-17",
+  "type_code": "380",
+  "currency_code": "EUR",
+  "tax_currency_code": null,
+  "buyer_reference": "FR-REV-2026-03",
+  "purchase_order_reference": "PO-2026-003",
+  "contract_reference": null,
+  "billing_period": null,
+  "preceding_invoices": [],
+  "notes": [
+    {
+      "subject_code": null,
+      "text": "VAT reverse charge pursuant to Article 196 of Council Directive 2006/112/EC."
+    }
+  ],
+  "seller": {
+    "name": "Nordlicht Cloud GmbH",
+    "trading_name": null,
+    "vat_id": "DE999999999",
+    "tax_registration_id": null,
+    "legal_registration_id": {
+      "id": "HRB 123456",
+      "scheme_id": null
+    },
+    "electronic_address": {
+      "scheme_id": "EM",
+      "value": "billing@nordlicht-example.invalid"
+    },
+    "address": {
+      "line1": "Musterstrasse 1",
+      "line2": null,
+      "city": "Berlin",
+      "postal_code": "10115",
+      "country_subdivision": null,
+      "country_code": "DE"
+    },
+    "contact": {
+      "name": "Max Mustermann",
+      "phone": "+49 30 0000001",
+      "email": "billing@nordlicht-example.invalid"
+    }
+  },
+  "buyer": {
+    "name": "Atelier Lumiere SAS",
+    "vat_id": "FR00999999999",
+    "legal_registration_id": {
+      "id": "999999999",
+      "scheme_id": "0002"
+    },
+    "electronic_address": {
+      "scheme_id": "EM",
+      "value": "ap@atelier-example.invalid"
+    },
+    "address": {
+      "line1": "10 Rue de Beispiel",
+      "line2": null,
+      "city": "Paris",
+      "postal_code": "75001",
+      "country_subdivision": null,
+      "country_code": "FR"
+    },
+    "contact": null
+  },
+  "payment": {
+    "means_code": "58",
+    "remittance_information": "INV-2026-00003",
+    "terms_description": "Net 30 days",
+    "credit_transfer": {
+      "iban": "DE89370400440532013000",
+      "account_name": "Nordlicht Cloud GmbH",
+      "bic": "COBADEFFXXX"
+    }
+  },
+  "document_allowances_charges": [],
+  "lines": [
+    {
+      "id": "1",
+      "quantity": "5",
+      "unit_code": "DAY",
+      "net_amount": "2000.00",
+      "price": {
+        "net_amount": "400.00",
+        "base_quantity": "1",
+        "base_quantity_unit_code": "DAY"
+      },
+      "item": {
+        "name": "Cross-border Software Advisory",
+        "description": "Remote B2B software architecture services",
+        "seller_id": "SKU-ADV-DAY",
+        "standard_id": null
+      },
+      "tax": {
+        "category_code": "AE",
+        "rate_percent": "0.00"
+      },
+      "allowances_charges": []
+    }
+  ],
+  "tax_breakdown": [
+    {
+      "category_code": "AE",
+      "rate_percent": "0.00",
+      "taxable_amount": "2000.00",
+      "tax_amount": "0.00",
+      "exemption_reason": "Reverse charge",
+      "exemption_reason_code": "VATEX-EU-AE"
+    }
+  ],
+  "totals": {
+    "line_net_total": "2000.00",
+    "allowances_total": null,
+    "charges_total": null,
+    "tax_exclusive_amount": "2000.00",
+    "tax_total": "0.00",
+    "tax_total_in_accounting_currency": null,
+    "tax_inclusive_amount": "2000.00",
+    "prepaid_amount": null,
+    "rounding_amount": null,
+    "payable_amount": "2000.00"
+  }
+}
