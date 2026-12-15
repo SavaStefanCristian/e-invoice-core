@@ -1,50 +1,31 @@
-use std::time::Duration;
-
-use compliance_tests::{
-    DEFAULT_KOSIT_FACTURX_URL, DEFAULT_KOSIT_XRECHNUNG_URL, DEFAULT_VERAPDF_URL,
-};
-
-fn env_or_default(var: &str, default: &str) -> String {
-    std::env::var(var).unwrap_or_else(|_| default.to_string())
-}
+use compliance_tests::OracleClient;
+use e_invoice_schema::ProfileId;
 
 #[test]
 fn compliance_oracle_endpoints_are_healthy() {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .expect("HTTP client should construct");
+    let oracle = OracleClient::from_env().expect("oracle client should construct");
 
-    let kosit_endpoints = [
-        env_or_default("KOSIT_XRECHNUNG_URL", DEFAULT_KOSIT_XRECHNUNG_URL),
-        env_or_default("KOSIT_FACTURX_URL", DEFAULT_KOSIT_FACTURX_URL),
-    ];
-
-    for base_url in kosit_endpoints {
-        let resp = client
-            .get(format!("{base_url}/server/health"))
-            .send()
-            .expect("KoSIT daemon should be reachable");
+    for profile in [ProfileId::XRechnung302Ubl, ProfileId::FacturX1092En16931] {
+        let kosit = oracle
+            .kosit_for(profile)
+            .expect("KoSIT endpoint should be configured");
+        let health = kosit
+            .health()
+            .expect("KoSIT daemon should report healthy UP status");
         assert!(
-            resp.status().is_success(),
-            "KoSIT health check failed at {base_url}: {}",
-            resp.status()
+            health.status.eq_ignore_ascii_case("UP"),
+            "KoSIT health check at {} did not report UP: {health:?}",
+            kosit.base_url()
         );
-        let body = resp.text().expect("KoSIT health response should be UTF-8");
-        assert!(
-            body.contains("UP"),
-            "KoSIT health check at {base_url} did not report UP: {body}"
-        );
+        assert_eq!(health.application_version.as_deref(), Some("1.6.3"));
     }
 
-    let verapdf_url = env_or_default("VERAPDF_URL", DEFAULT_VERAPDF_URL);
-    let verapdf = client
-        .get(format!("{verapdf_url}/api/info"))
-        .send()
-        .expect("veraPDF REST service should be reachable");
+    let verapdf = oracle.verapdf().expect("veraPDF client should construct");
+    let info = verapdf
+        .health()
+        .expect("veraPDF REST service should report healthy info");
     assert!(
-        verapdf.status().is_success(),
-        "veraPDF health check failed at {verapdf_url}: {}",
-        verapdf.status()
+        info.java_version.is_some(),
+        "expected Java version metadata from veraPDF /api/info, got: {info:?}"
     );
 }

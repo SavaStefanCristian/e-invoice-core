@@ -40,12 +40,12 @@ dbg_macro = "deny"
 
 [workspace.dependencies]
 # Internal workspace crates
-e-invoice-schema = { path = "crates/schema" }
-e-invoice-tier1 = { path = "crates/tier1-validator" }
-e-invoice-xml-cii = { path = "crates/xml-cii" }
-e-invoice-xml-ubl = { path = "crates/xml-ubl" }
-e-invoice-pdf = { path = "crates/pdf-renderer" }
-e-invoice-validator-client = { path = "crates/validator-client" }
+e-invoice-schema = { version = "0.1.0", path = "crates/schema" }
+e-invoice-tier1 = { version = "0.1.0", path = "crates/tier1-validator" }
+e-invoice-xml-cii = { version = "0.1.0", path = "crates/xml-cii" }
+e-invoice-xml-ubl = { version = "0.1.0", path = "crates/xml-ubl" }
+e-invoice-pdf = { version = "0.1.0", path = "crates/pdf-renderer" }
+e-invoice-validator-client = { version = "0.1.0", path = "crates/validator-client" }
 
 # Core serialization, schema & exact arithmetic (no host clock in jiff)
 serde = { version = "1", features = ["derive"] }

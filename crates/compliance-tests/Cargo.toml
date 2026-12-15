@@ -21,6 +21,7 @@ expect_used = "allow"
 panic = "allow"
 
 [dependencies]
+e-invoice-validator-client = { workspace = true }
 
 [dev-dependencies]
-reqwest = { workspace = true }
+e-invoice-schema = { workspace = true }
