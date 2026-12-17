@@ -139,29 +139,29 @@ fn write_document_preamble(
     );
     let _ = writeln!(out, "#set par(leading: 0.52em, spacing: 0.55em)");
 
-    // Build footer markup with strictly escaped footer lines + deterministic page counter.
-    let mut footer_lines_expr = String::new();
+    // Build footer content markup with strictly escaped string literals + deterministic page counter.
+    let mut footer_lines_markup = String::new();
     for (idx, line) in layout.footer_lines.iter().enumerate() {
         if idx > 0 {
-            footer_lines_expr.push_str(" + linebreak() + ");
+            footer_lines_markup.push_str("#linebreak()");
         }
         let lit = escape_typst_string(line);
-        let _ = write!(footer_lines_expr, "text({lit})");
+        let _ = write!(footer_lines_markup, "#{lit}");
     }
-    let left_footer = if footer_lines_expr.is_empty() {
+    let left_footer = if footer_lines_markup.is_empty() {
         let fallback = format!(
             "{} — {}",
             invoice.seller.name,
             invoice.seller.address.country_code.as_str()
         );
-        format!("text({})", escape_typst_string(&fallback))
+        format!("#{}", escape_typst_string(&fallback))
     } else {
-        footer_lines_expr
+        footer_lines_markup
     };
 
     let _ = writeln!(
         out,
-        "#set page(\n  paper: {paper_lit},\n  margin: (x: {}, top: {}, bottom: {}),\n  footer: [\n    #line(length: 100%, stroke: 0.5pt + border)\n    #v(3pt)\n    #grid(\n      columns: (1fr, auto),\n      align: (left, right),\n      text(size: {}, fill: muted)[#{left_footer}],\n      text(size: {}, fill: muted)[#context {{ text({page_lbl}) + [ ] + counter(page).display() + [ ] + text({of_lbl}) + [ ] + str(counter(page).final().first()) }}],\n    )\n  ],\n)",
+        "#set page(\n  paper: {paper_lit},\n  margin: (x: {}, top: {}, bottom: {}),\n  footer: [\n    #line(length: 100%, stroke: 0.5pt + border)\n    #v(3pt)\n    #grid(\n      columns: (1fr, auto),\n      align: (left, right),\n      text(size: {}, fill: muted)[{left_footer}],\n      text(size: {}, fill: muted)[#context {{ text({page_lbl}) + [ ] + counter(page).display() + [ ] + text({of_lbl}) + [ ] + str(counter(page).final().first()) }}],\n    )\n  ],\n)",
         style.margin_x, style.margin_top, style.margin_bottom, style.small_size, style.small_size
     );
 }
@@ -327,17 +327,22 @@ fn write_parties_and_metadata(
         labels,
     );
 
-    let mut meta_rows: Vec<(&str, String)> = Vec::new();
-    meta_rows.push((labels.invoice_number, invoice.id.clone()));
+    let mut meta_rows: Vec<(&str, String, bool)> = Vec::new();
+    meta_rows.push((labels.invoice_number, invoice.id.clone(), false));
     meta_rows.push((
         labels.issue_date,
         format_date(invoice.issue_date, layout.locale),
+        false,
     ));
     if let Some(due) = invoice.due_date {
-        meta_rows.push((labels.due_date, format_date(due, layout.locale)));
+        meta_rows.push((labels.due_date, format_date(due, layout.locale), false));
     }
     if let Some(delivery) = invoice.delivery_date {
-        meta_rows.push((labels.delivery_date, format_date(delivery, layout.locale)));
+        meta_rows.push((
+            labels.delivery_date,
+            format_date(delivery, layout.locale),
+            false,
+        ));
     }
     if let Some(period) = &invoice.billing_period {
         let start = period
@@ -348,28 +353,28 @@ fn write_parties_and_metadata(
             .end_date
             .map(|d| format_date(d, layout.locale))
             .unwrap_or_else(|| labels.not_applicable.to_owned());
-        meta_rows.push((labels.billing_period, format!("{start} – {end}")));
+        meta_rows.push((labels.billing_period, format!("{start} – {end}"), true));
     }
     if let Some(buyer_ref) = &invoice.buyer_reference {
-        meta_rows.push((labels.buyer_reference, buyer_ref.clone()));
+        meta_rows.push((labels.buyer_reference, buyer_ref.clone(), false));
     }
     if let Some(po_ref) = &invoice.purchase_order_reference {
-        meta_rows.push((labels.po_reference, po_ref.clone()));
+        meta_rows.push((labels.po_reference, po_ref.clone(), false));
     }
     if let Some(contract_ref) = &invoice.contract_reference {
-        meta_rows.push((labels.contract_reference, contract_ref.clone()));
+        meta_rows.push((labels.contract_reference, contract_ref.clone(), false));
     }
     for prec in &invoice.preceding_invoices {
         let value = match prec.issue_date {
             Some(dt) => format!("{} ({})", prec.id, format_date(dt, layout.locale)),
             None => prec.id.clone(),
         };
-        meta_rows.push((labels.preceding_invoice, value));
+        meta_rows.push((labels.preceding_invoice, value, false));
     }
 
     let _ = writeln!(out, "#grid(");
-    let _ = writeln!(out, "  columns: (1fr, 1fr, 1fr),");
-    let _ = writeln!(out, "  gutter: 10pt,");
+    let _ = writeln!(out, "  columns: (1fr, 1fr, 1.4fr),");
+    let _ = writeln!(out, "  gutter: 8pt,");
     let _ = writeln!(out, "  align: top,");
 
     write_party_card(out, labels.seller_heading, &seller_lines, style);
@@ -383,18 +388,26 @@ fn write_parties_and_metadata(
     };
     let _ = writeln!(out, "  block(width: 100%, {meta_box_args})[");
     let _ = writeln!(out, "    #table(");
-    let _ = writeln!(out, "      columns: (auto, 1fr),");
+    let _ = writeln!(out, "      columns: (40%, 60%),");
     let _ = writeln!(out, "      stroke: none,");
-    let _ = writeln!(out, "      inset: (x: 2pt, y: 1.8pt),");
-    let _ = writeln!(out, "      align: (left, right),");
-    for (k, v) in &meta_rows {
+    let _ = writeln!(out, "      inset: (x: 1.5pt, y: 1.8pt),");
+    let _ = writeln!(out, "      align: (left + top, right + top),");
+    for (k, v, no_wrap) in &meta_rows {
         let k_lit = escape_typst_string(k);
         let v_lit = escape_typst_string(v);
-        let _ = writeln!(
-            out,
-            "      text(size: {}, fill: muted)[#{k_lit}], text(size: {}, weight: \"bold\")[#{v_lit}],",
-            style.small_size, style.small_size
-        );
+        if *no_wrap {
+            let _ = writeln!(
+                out,
+                "      text(size: {}, fill: muted)[#{k_lit}], box(text(size: {}, weight: \"bold\")[#{v_lit}]),",
+                style.small_size, style.small_size
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "      text(size: {}, fill: muted)[#{k_lit}], text(size: {}, weight: \"bold\")[#{v_lit}],",
+                style.small_size, style.small_size
+            );
+        }
     }
     let _ = writeln!(out, "    )");
     let _ = writeln!(out, "  ],");
@@ -474,18 +487,25 @@ fn format_party_lines(
         lines.push(format!("{}: {reg}", labels.reg_id));
     }
     if let Some(c) = contact {
-        let mut parts = Vec::new();
+        let mut labeled = false;
         if let Some(n) = &c.name {
-            parts.push(n.as_str());
+            lines.push(format!("{}: {n}", labels.contact));
+            labeled = true;
         }
         if let Some(p) = &c.phone {
-            parts.push(p.as_str());
+            let nb_phone = p.replace(' ', "\u{00A0}");
+            if labeled {
+                lines.push(nb_phone);
+            } else {
+                lines.push(format!("{}: {nb_phone}", labels.contact));
+                labeled = true;
+            }
         }
         if let Some(e) = &c.email {
-            parts.push(e.as_str());
-        }
-        if !parts.is_empty() {
-            lines.push(format!("{}: {}", labels.contact, parts.join(" · ")));
+            if !labeled {
+                lines.push(format!("{}:", labels.contact));
+            }
+            lines.push(e.clone());
         }
     }
     lines
@@ -608,11 +628,11 @@ fn write_invoice_line_cells(
         let desc_lit = escape_typst_string(desc);
         let _ = writeln!(
             out,
-            "  [text(weight: \"bold\")[#{name_lit}]#linebreak()#text(size: {}, fill: muted)[#{desc_lit}]],",
+            "  [#text(weight: \"bold\")[#{name_lit}]#linebreak()#text(size: {}, fill: muted)[#{desc_lit}]],",
             style.small_size
         );
     } else {
-        let _ = writeln!(out, "  [text(weight: \"bold\")[#{name_lit}]],");
+        let _ = writeln!(out, "  text(weight: \"bold\")[#{name_lit}],");
     }
 
     let qty_lit = escape_typst_string(&format_quantity(line.quantity, layout.locale));

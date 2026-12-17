@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+use std::error::Error;
 use std::fs;
 use std::path::Path;
 use std::str::FromStr;
@@ -5,16 +7,18 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use e_invoice_schema::{
-    CurrencyCode, Invoice, Money, ProfileId, Quantity, Rate, UnitPrice, XmlCompiler,
+    Contact, CurrencyCode, Invoice, Money, ProfileId, Quantity, Rate, UnitPrice, XmlCompiler,
 };
 use e_invoice_xml_cii::CiiCompiler;
 use jiff::civil::Date;
 use lopdf::{Document, Object};
 use typst::World;
-use typst::diag::FileError;
+use typst::diag::{FileError, SourceResult};
+use typst::layout::{Abs, Frame, FrameItem, Point, Transform};
 use typst::syntax::package::{PackageSpec, PackageVersion};
 use typst::syntax::{RootedPath, VirtualPath, VirtualRoot};
-use typst::text::{FontVariant, FontWeight};
+use typst::text::{FontStyle, FontVariant, FontWeight};
+use typst_pdf::PdfOptions;
 
 use crate::fonts::BundledFonts;
 use crate::format::{
@@ -640,4 +644,402 @@ fn hybrid_pdf_profile_support_matches_profile_registry() {
             }
         );
     }
+}
+
+type TestResult<T = ()> = Result<T, Box<dyn Error>>;
+
+const LEAKED_TYPST_TOKENS: &[&str] = &[
+    "text(",
+    "text(weight:",
+    "weight:",
+    "weight: \"bold\"",
+    "weight: \u{201C}bold\u{201D}",
+    "strong(",
+    "align(",
+    "linebreak(",
+    "#[",
+    "] [",
+];
+
+struct RenderedTextRun {
+    page_idx: usize,
+    x_tenth_pt: i64,
+    y_tenth_pt: i64,
+    width_tenth_pt: i64,
+    text: String,
+    weight: FontWeight,
+    style: FontStyle,
+}
+
+struct RenderedPageText {
+    page_width_tenth_pt: i64,
+    runs: Vec<RenderedTextRun>,
+}
+
+fn to_tenth_pt(abs: Abs) -> i64 {
+    (abs.to_pt() * 10.0).round() as i64
+}
+
+fn constrain_paged_for_test<T>(_doc: &T, _witness: fn(&T, &PdfOptions) -> SourceResult<Vec<u8>>) {}
+
+fn load_fixture_res(rel: &str) -> TestResult<Invoice> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("fixtures")
+        .join(rel);
+    let raw = fs::read_to_string(&path)?;
+    Ok(serde_json::from_str(&raw)?)
+}
+
+fn collect_frame_text_runs(
+    page_idx: usize,
+    frame: &Frame,
+    transform: Transform,
+    out: &mut Vec<RenderedTextRun>,
+) {
+    for (pos, item) in frame.items() {
+        let item_ts = transform.pre_concat(Transform::translate(pos.x, pos.y));
+        match item {
+            FrameItem::Group(group) => {
+                let group_ts = item_ts.pre_concat(group.transform);
+                collect_frame_text_runs(page_idx, &group.frame, group_ts, out);
+            }
+            FrameItem::Text(text) => {
+                let origin = Point::zero().transform(item_ts);
+                let info = text.font.info();
+                out.push(RenderedTextRun {
+                    page_idx,
+                    x_tenth_pt: to_tenth_pt(origin.x),
+                    y_tenth_pt: to_tenth_pt(origin.y),
+                    width_tenth_pt: to_tenth_pt(text.width()),
+                    text: text.text.to_string(),
+                    weight: info.variant.weight,
+                    style: info.variant.style,
+                });
+            }
+            FrameItem::Shape(_, _)
+            | FrameItem::Image(_, _, _)
+            | FrameItem::Link(_, _)
+            | FrameItem::Tag(_) => {}
+        }
+    }
+}
+
+fn extract_rendered_pages(
+    invoice: &Invoice,
+    layout: &LayoutConfig,
+) -> TestResult<Vec<RenderedPageText>> {
+    layout.validate()?;
+    let source = generate_typst_source(invoice, layout);
+    let world = VirtualWorld::new(source, layout.logo.as_ref(), invoice.issue_date)?;
+    let warned = typst::compile(&world);
+    let document = warned.output.map_err(|errs| {
+        let msg = errs
+            .iter()
+            .map(|d| d.message.as_str())
+            .collect::<Vec<_>>()
+            .join("; ");
+        RenderError::TypstCompile { diagnostics: msg }
+    })?;
+    constrain_paged_for_test(&document, typst_pdf::pdf);
+
+    let mut pages = Vec::with_capacity(document.pages().len());
+    for (page_idx, page) in document.pages().iter().enumerate() {
+        let mut runs = Vec::new();
+        collect_frame_text_runs(page_idx, &page.frame, Transform::identity(), &mut runs);
+        pages.push(RenderedPageText {
+            page_width_tenth_pt: to_tenth_pt(page.frame.width()),
+            runs,
+        });
+    }
+    Ok(pages)
+}
+
+/// Groups shaped text runs on each page into visual lines sorted top-to-bottom, left-to-right.
+fn visual_lines(pages: &[RenderedPageText]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for page in pages {
+        // Bucket by 0.5 pt (5 tenths of a point) to keep same-baseline runs together without float_cmp.
+        let mut buckets: BTreeMap<i64, Vec<&RenderedTextRun>> = BTreeMap::new();
+        for run in &page.runs {
+            let key = run.y_tenth_pt / 5;
+            buckets.entry(key).or_default().push(run);
+        }
+        for mut row in buckets.into_values() {
+            row.sort_by_key(|r| (r.x_tenth_pt, r.page_idx));
+            let line = row
+                .into_iter()
+                .map(|r| r.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            lines.push(line);
+        }
+    }
+    lines
+}
+
+fn assert_no_leaked_typst_tokens(context: &str, haystack: &str) {
+    for token in LEAKED_TYPST_TOKENS {
+        assert!(
+            !haystack.contains(token),
+            "{context}: found leaked Typst syntax token `{token}` in:\n{haystack}"
+        );
+    }
+}
+
+fn template_margin_x_tenth_pt(template: TemplateId) -> i64 {
+    let mm = match template {
+        TemplateId::ClassicEu => 16.0,
+        TemplateId::ModernMinimal => 17.0,
+        TemplateId::CompactB2b => 12.0,
+    };
+    to_tenth_pt(Abs::mm(mm))
+}
+
+fn assert_billing_period_single_line(
+    context: &str,
+    pages: &[RenderedPageText],
+    template: TemplateId,
+    expected_range: &str,
+) {
+    let margin_x = template_margin_x_tenth_pt(template);
+    let mut found = false;
+    for page in pages {
+        let content_right = page.page_width_tenth_pt - margin_x;
+        for run in &page.runs {
+            if run.text == expected_range {
+                found = true;
+                assert!(
+                    run.x_tenth_pt + run.width_tenth_pt <= content_right + 1,
+                    "{context}: billing period `{expected_range}` overflows right margin (right_edge={} > content_right={})",
+                    run.x_tenth_pt + run.width_tenth_pt,
+                    content_right
+                );
+            }
+        }
+    }
+    assert!(
+        found,
+        "{context}: expected intact single-line billing period `{expected_range}` in rendered runs"
+    );
+}
+
+#[test]
+fn multi_rate_invoice_renders_without_leaked_typst_syntax_across_all_templates() -> TestResult {
+    let renderer = TypstPdfRenderer::new()?;
+    let invoice = load_fixture_res("valid/02_multi_rate_allowances_charges.json")?;
+
+    for &template in TemplateId::all() {
+        let layout = LayoutConfig {
+            template_id: template,
+            ..LayoutConfig::default()
+        };
+        let ctx = format!("02_multi_rate / {template}");
+
+        // 1. Render via public `render_svg` and verify zero leaked Typst syntax in SVG output.
+        let svgs = renderer.render_svg(&invoice, &layout)?;
+        assert_eq!(svgs.len(), 1, "{ctx}: expected 1 SVG page");
+        for (idx, svg) in svgs.iter().enumerate() {
+            assert!(svg.starts_with("<svg"), "{ctx} page {idx}: invalid SVG");
+            assert_no_leaked_typst_tokens(&format!("{ctx} svg page {idx}"), svg);
+        }
+
+        // 2. Inspect actual shaped `FrameItem::Text` runs (since typst-svg outlines glyphs as paths).
+        let pages = extract_rendered_pages(&invoice, &layout)?;
+        assert_eq!(pages.len(), svgs.len(), "{ctx}: SVG/frame page parity");
+
+        let lines = visual_lines(&pages);
+        let full_text = lines.join("\n");
+        assert_no_leaked_typst_tokens(&format!("{ctx} rendered text"), &full_text);
+        assert!(
+            !full_text.contains("[Engineering") && !full_text.contains("[Technical"),
+            "{ctx}: line-item titles must not be wrapped in literal brackets:\n{full_text}"
+        );
+
+        // Both line-item titles must render cleanly in Bold weight.
+        let all_runs: Vec<&RenderedTextRun> = pages.iter().flat_map(|p| p.runs.iter()).collect();
+        for title in ["Engineering Consulting", "Technical Reference Handbook"] {
+            assert!(
+                all_runs
+                    .iter()
+                    .any(|r| r.text == title && r.weight == FontWeight::BOLD),
+                "{ctx}: expected bold line-item title `{title}` in rendered text runs"
+            );
+        }
+
+        // Billing Period must stay intact on a single line without overflowing the content margin.
+        assert_billing_period_single_line(&ctx, &pages, template, "2026-10-01 – 2026-10-31");
+
+        // Seller contact fields must render on separate clean lines without `·` mashing or mid-number splits.
+        assert!(
+            !all_runs.iter().any(|r| r.text.contains("Max Mustermann ·")),
+            "{ctx}: seller contact must not mash name and phone on one line with `·`"
+        );
+        assert!(
+            all_runs.iter().any(|r| r.text == "Contact: Max Mustermann"),
+            "{ctx}: expected `Contact: Max Mustermann` line"
+        );
+        assert!(
+            all_runs
+                .iter()
+                .any(|r| r.text == "+49\u{00A0}30\u{00A0}0000001"),
+            "{ctx}: expected intact non-breaking seller phone `+49 30 0000001` on one line"
+        );
+        assert!(
+            all_runs
+                .iter()
+                .any(|r| r.text == "billing@nordlicht-example.invalid"),
+            "{ctx}: expected intact seller email on its own line"
+        );
+    }
+
+    Ok(())
+}
+
+#[test]
+fn all_template_helpers_multiline_footer_and_contact_variants_never_leak_typst_markup() -> TestResult
+{
+    let renderer = TypstPdfRenderer::new()?;
+
+    // 1. Multi-line `footer_lines`, `description: None`, and Buyer contact variants across all templates.
+    let contact_cases = [
+        (
+            "full-contact",
+            Some(Contact {
+                name: Some("Erika Musterfrau".to_owned()),
+                phone: Some("+49 89 1234567".to_owned()),
+                email: Some("ap@helios-example.invalid".to_owned()),
+            }),
+            vec![
+                "Contact: Erika Musterfrau",
+                "+49\u{00A0}89\u{00A0}1234567",
+                "ap@helios-example.invalid",
+            ],
+        ),
+        (
+            "phone-and-email",
+            Some(Contact {
+                name: None,
+                phone: Some("+49 89 1234567".to_owned()),
+                email: Some("ap@helios-example.invalid".to_owned()),
+            }),
+            vec![
+                "Contact: +49\u{00A0}89\u{00A0}1234567",
+                "ap@helios-example.invalid",
+            ],
+        ),
+        (
+            "email-only",
+            Some(Contact {
+                name: None,
+                phone: None,
+                email: Some("ap@helios-example.invalid".to_owned()),
+            }),
+            vec!["Contact:", "ap@helios-example.invalid"],
+        ),
+    ];
+
+    for (case_name, buyer_contact, expected_contact_lines) in &contact_cases {
+        let mut invoice = load_fixture_res("valid/02_multi_rate_allowances_charges.json")?;
+        invoice.lines[0].item.description = None;
+        invoice.buyer.contact = buyer_contact.clone();
+        invoice.notes[0].subject_code = Some("REG".to_owned());
+
+        let layout = LayoutConfig {
+            footer_lines: vec![
+                "Footer Line One".to_owned(),
+                "Footer Line Two".to_owned(),
+                "Footer Line Three".to_owned(),
+            ],
+            ..LayoutConfig::default()
+        };
+        let ctx = format!("multiline-footer / {case_name}");
+
+        let pages = extract_rendered_pages(&invoice, &layout)?;
+        let full_text = visual_lines(&pages).join("\n");
+        assert_no_leaked_typst_tokens(&ctx, &full_text);
+
+        let all_runs: Vec<&RenderedTextRun> = pages.iter().flat_map(|p| p.runs.iter()).collect();
+        for footer_line in ["Footer Line One", "Footer Line Two", "Footer Line Three"] {
+            assert!(
+                all_runs.iter().any(|r| r.text == footer_line),
+                "{ctx}: expected distinct footer line `{footer_line}` (no `+ linebreak()` leak)"
+            );
+        }
+        assert!(
+            all_runs
+                .iter()
+                .any(|r| r.text == "Engineering Consulting" && r.weight == FontWeight::BOLD),
+            "{ctx}: description-less line-item title must render cleanly in Bold"
+        );
+        for expected in expected_contact_lines {
+            assert!(
+                all_runs.iter().any(|r| r.text == *expected),
+                "{ctx}: expected intact buyer contact line `{expected}` in rendered runs:\n{full_text}"
+            );
+        }
+    }
+
+    // 2. All 6 golden fixtures across templates, bundled fonts, and locales: zero leaks, zero italics.
+    let fixtures = [
+        "valid/01_standard_domestic_b2b.json",
+        "valid/02_multi_rate_allowances_charges.json",
+        "valid/03_eu_reverse_charge_ae.json",
+        "valid/04_not_subject_to_vat_o.json",
+        "valid/05_credit_note_381_preceding_ref.json",
+        "valid/06_dual_currency_bt6_bt111.json",
+    ];
+
+    for (idx, fixture_rel) in fixtures.iter().enumerate() {
+        let invoice = load_fixture_res(fixture_rel)?;
+        let template = TemplateId::all()[idx % TemplateId::all().len()];
+        let font_family = FontFamily::all()[idx % FontFamily::all().len()];
+        let locale = Locale::all()[idx % Locale::all().len()];
+        let layout = LayoutConfig {
+            template_id: template,
+            font_family,
+            locale,
+            footer_lines: vec![
+                "First footer line".to_owned(),
+                "Second footer line".to_owned(),
+            ],
+            ..LayoutConfig::default()
+        };
+        let ctx = format!("{fixture_rel} / {template} / {font_family} / {locale}");
+
+        let svgs = renderer.render_svg(&invoice, &layout)?;
+        for svg in &svgs {
+            assert_no_leaked_typst_tokens(&format!("{ctx} svg"), svg);
+        }
+        let pages = extract_rendered_pages(&invoice, &layout)?;
+        let full_text = visual_lines(&pages).join("\n");
+        assert_no_leaked_typst_tokens(&ctx, &full_text);
+
+        for run in pages.iter().flat_map(|p| p.runs.iter()) {
+            assert_eq!(
+                run.style,
+                FontStyle::Normal,
+                "{ctx}: unexpected non-Normal font style on `{}`",
+                run.text
+            );
+        }
+    }
+
+    // 3. Billing Period stays single-line across all 3 templates x all 3 bundled font families.
+    let multi_rate = load_fixture_res("valid/02_multi_rate_allowances_charges.json")?;
+    for &template in TemplateId::all() {
+        for &font_family in FontFamily::all() {
+            let layout = LayoutConfig {
+                template_id: template,
+                font_family,
+                ..LayoutConfig::default()
+            };
+            let ctx = format!("billing-period / {template} / {font_family}");
+            let pages = extract_rendered_pages(&multi_rate, &layout)?;
+            assert_billing_period_single_line(&ctx, &pages, template, "2026-10-01 – 2026-10-31");
+        }
+    }
+
+    Ok(())
 }
