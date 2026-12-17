@@ -2,7 +2,7 @@
 
 High-assurance, pure-Rust EU e-invoice compiler and compliance toolchain targeting EN 16931 (XRechnung, Factur-X / ZUGFeRD, and Peppol BIS) with deterministic CII/UBL XML generation and sandboxed PDF/A-3b rendering.
 
-> **Status:** Gates 1–5 complete (v1.0 core milestone). All library crates, the standalone `e-invoice` CLI binary, synthetic golden fixtures, and local Docker KoSIT + `veraPDF` compliance tests are implemented. See [`SPEC.md`](SPEC.md) for the full technical specification.
+> **Status:** Gates 1–5 complete (v0.1 core milestone). All library crates, the standalone `e-invoice` CLI binary, synthetic golden fixtures, and local Docker KoSIT + `veraPDF` compliance tests are implemented. See [`SPEC.md`](SPEC.md) for the full technical specification.
 
 ## Roadmap & Acceptance Gates
 
@@ -12,9 +12,9 @@ High-assurance, pure-Rust EU e-invoice compiler and compliance toolchain targeti
 | Gate 2 | Checksum-pinned local Docker compliance oracles (KoSIT Validator + `veraPDF` REST) and client (`crates/validator-client`) | Complete |
 | Gate 3 | Pure-Rust Tier-1 validator (`crates/tier1-validator`), CII D16B & UBL 2.1 compilers (`crates/xml-cii`, `crates/xml-ubl`), and `SourceMap` | Complete |
 | Gate 4 | Sandboxed Typst PDF/A-3b & SVG renderer with Factur-X/ZUGFeRD/XRechnung XMP merging (`crates/pdf-renderer`) | Complete |
-| Gate 5 | Standalone `e-invoice` CLI (`crates/cli`), offline & Docker-backed end-to-end tests, and v1.0 documentation | Complete |
+| Gate 5 | Standalone `e-invoice` CLI (`crates/cli`), offline & Docker-backed end-to-end tests, and v0.1 documentation | Complete |
 
-## Supported Profiles (`v1.0`)
+## Supported Profiles (`v0.1`)
 
 | Profile ID | XML Syntax | Hybrid PDF/A-3b | Embedded XML |
 | :--- | :--- | :--- | :--- |
