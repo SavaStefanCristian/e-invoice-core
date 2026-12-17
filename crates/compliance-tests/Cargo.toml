@@ -24,8 +24,10 @@ panic = "allow"
 e-invoice-validator-client = { workspace = true }
 
 [dev-dependencies]
+e-invoice-pdf = { workspace = true }
 e-invoice-schema = { workspace = true }
 e-invoice-tier1 = { workspace = true }
 e-invoice-xml-cii = { workspace = true }
 e-invoice-xml-ubl = { workspace = true }
+lopdf = { workspace = true }
 serde_json = { workspace = true }
