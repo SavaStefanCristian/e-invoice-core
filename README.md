@@ -2,7 +2,93 @@
 
 High-assurance, pure-Rust EU e-invoice compiler and compliance toolchain targeting EN 16931 (XRechnung, Factur-X / ZUGFeRD, and Peppol BIS) with deterministic CII/UBL XML generation and sandboxed PDF/A-3b rendering.
 
-> **Status:** Early bootstrap. Workspace layout, CI, license/security policies, and local Docker compliance oracles are verified; crate implementation starts at Gate 1. See [`SPEC.md`](SPEC.md) for the full architecture and specification.
+> **Status:** Gates 1–5 complete (v1.0 core milestone). All library crates, the standalone `e-invoice` CLI binary, synthetic golden fixtures, and local Docker KoSIT + `veraPDF` compliance tests are implemented. See [`SPEC.md`](SPEC.md) for the full technical specification.
+
+## Roadmap & Acceptance Gates
+
+| Gate | Milestone | Status |
+| :--- | :--- | :--- |
+| Gate 1 | Canonical EN 16931 JSON schema, `rust_decimal` types, profile registry, and JSON Schema export (`crates/schema`) | Complete |
+| Gate 2 | Checksum-pinned local Docker compliance oracles (KoSIT Validator + `veraPDF` REST) and client (`crates/validator-client`) | Complete |
+| Gate 3 | Pure-Rust Tier-1 validator (`crates/tier1-validator`), CII D16B & UBL 2.1 compilers (`crates/xml-cii`, `crates/xml-ubl`), and `SourceMap` | Complete |
+| Gate 4 | Sandboxed Typst PDF/A-3b & SVG renderer with Factur-X/ZUGFeRD/XRechnung XMP merging (`crates/pdf-renderer`) | Complete |
+| Gate 5 | Standalone `e-invoice` CLI (`crates/cli`), offline & Docker-backed end-to-end tests, and v1.0 documentation | Complete |
+
+## Supported Profiles (`v1.0`)
+
+| Profile ID | XML Syntax | Hybrid PDF/A-3b | Embedded XML |
+| :--- | :--- | :--- | :--- |
+| `en16931-cii` | CII D16B | Optional | `factur-x.xml` |
+| `en16931-ubl` | UBL 2.1 | No | — |
+| `facturx-1.09.2-en16931` | CII D16B | Default | `factur-x.xml` |
+| `xrechnung-3.0.2-cii` | CII D16B | Optional | `xrechnung.xml` |
+| `xrechnung-3.0.2-ubl` | UBL 2.1 | No | — |
+| `peppol-bis-3.0` | UBL 2.1 | No | — |
+
+## CLI Usage (`e-invoice`)
+
+All default `validate` and `compile` commands run **100% offline** with zero JVM or Docker calls. Local KoSIT and `veraPDF` oracle checks are strictly opt-in behind `--kosit-url` and `--verify-pdfa`. Parent directories for `--out-xml`, `--out-pdf`, and `schema --out` are created automatically (`out/` is gitignored).
+
+```bash
+# List registered profiles
+cargo run -p e-invoice-cli -- profiles
+
+# Export canonical Invoice or LayoutConfig JSON Schema
+cargo run -p e-invoice-cli -- schema --target invoice --out out/invoice.schema.json
+cargo run -p e-invoice-cli -- schema --target layout --out out/layout.schema.json
+
+# Offline Tier-1 validation (JSON by default, or concise text)
+cargo run -p e-invoice-cli -- validate \
+  --profile xrechnung-3.0.2-ubl \
+  --input fixtures/valid/01_standard_domestic_b2b.json \
+  --format text
+
+# Compile deterministic Factur-X CII XML + hybrid PDF/A-3b
+cargo run -p e-invoice-cli -- compile \
+  --profile facturx-1.09.2-en16931 \
+  --input fixtures/valid/01_standard_domestic_b2b.json \
+  --out-xml out/invoice.xml \
+  --out-pdf out/invoice.pdf
+
+# Compile deterministic UBL XML to stdout (reading JSON from stdin with `-`)
+cargo run -p e-invoice-cli -- compile \
+  --profile xrechnung-3.0.2-ubl \
+  --input - \
+  --out-xml - < fixtures/valid/01_standard_domestic_b2b.json > out/xrechnung.xml
+
+# Render deterministic per-page SVG previews (identical Typst pipeline as `compile`)
+cargo run -p e-invoice-cli -- preview-svg \
+  --input fixtures/valid/01_standard_domestic_b2b.json \
+  --out-dir out/preview
+```
+
+### Optional Local Oracle Verification (Docker)
+
+After starting the pinned local containers (`just oracle-up`):
+
+```bash
+# Tier-2 KoSIT validation (resolves SVRL XPaths back to RFC 6901 JSON Pointers)
+cargo run -p e-invoice-cli -- validate \
+  --profile xrechnung-3.0.2-ubl \
+  --input fixtures/valid/01_standard_domestic_b2b.json \
+  --kosit-url http://127.0.0.1:8081
+
+# Compile with explicit KoSIT XML check and veraPDF PDF/A-3b check
+cargo run -p e-invoice-cli -- compile \
+  --profile facturx-1.09.2-en16931 \
+  --input fixtures/valid/01_standard_domestic_b2b.json \
+  --out-pdf out/verified.pdf \
+  --kosit-url http://127.0.0.1:8082 \
+  --verify-pdfa
+```
+
+*(Pass `--verapdf-url <URL>` alongside `--verify-pdfa` to override `VERAPDF_URL` / `http://127.0.0.1:8084`.)*
+
+### Exit Codes
+
+* `0` — Success (compiled cleanly, invoice valid, or `--help` / `--version`).
+* `1` — Operational, CLI usage, I/O, malformed/schema-invalid JSON, unsupported asset, or oracle connectivity error.
+* `2` — Compliance or validation failure (structured diagnostics emitted; `compile` writes no output files).
 
 ## Workspace Layout
 
@@ -11,7 +97,7 @@ High-assurance, pure-Rust EU e-invoice compiler and compliance toolchain targeti
 * `crates/xml-cii` — UN/CEFACT CII D16B compiler with XPath-to-JSON-Pointer source maps
 * `crates/xml-ubl` — OASIS UBL 2.1 Invoice/CreditNote compiler with source maps
 * `crates/pdf-renderer` — Sandboxed Typst PDF/A-3b and SVG renderer with Factur-X XMP merging
-* `crates/validator-client` — Client for KoSIT Validator and veraPDF REST oracles
+* `crates/validator-client` — Client for KoSIT Validator and `veraPDF` REST oracles
 * `crates/cli` — Standalone `e-invoice` CLI binary
 * `crates/compliance-tests` — Docker-backed integration tests against official compliance oracles
 
@@ -19,16 +105,20 @@ High-assurance, pure-Rust EU e-invoice compiler and compliance toolchain targeti
 
 * Rust toolchain (pinned via `rust-toolchain.toml`, installed automatically by `rustup`)
 * `just` and `cargo-deny` (`cargo install --locked just cargo-deny`)
-* Docker with Compose v2 (for local KoSIT and veraPDF compliance oracles)
+* Docker with Compose v2 (for local KoSIT and `veraPDF` compliance oracles)
 
 ## Local Verification
 
 ```bash
-just check            # Formatting, Clippy, unit tests, and rustdoc
+just check            # Formatting, Clippy, unit/CLI tests (offline), and rustdoc
 just deny             # RustSec advisories, license allowlist, and dependency bans
 just test-compliance  # Fetch pinned compliance bundles, start oracles, run integration tests
+just ci               # Full locked CI gate (mirrors .github/workflows/ci.yml)
 ```
 
 ## License
 
-Licensed under the [Apache License, Version 2.0](LICENSE).
+Licensed under the [Apache License, Version 2.0](LICENSE) (`Apache-2.0`).
+
+> **Disclaimer:** This software is provided "as is" under the Apache License, Version 2.0 (`Apache-2.0`), without warranty of any kind, express or implied.  
+> It is a technical e-invoicing compilation and validation tool, not legal or tax advice, and does not guarantee regulatory or tax compliance in any jurisdiction.
