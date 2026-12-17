@@ -14,6 +14,8 @@ pub mod error;
 pub mod invoice;
 pub mod json_schema;
 pub mod profile;
+pub mod source_map;
+pub mod xml;
 
 pub use codes::{
     AllowanceChargeReasonCode, CountryCode, CurrencyCode, DocumentTypeCode,
@@ -33,6 +35,10 @@ pub use json_schema::{invoice_json_schema, invoice_json_schema_pretty, invoice_j
 pub use profile::{
     HybridPdfSpec, ProfileId, ProfileOverlay, ProfileRegistry, ProfileSpec, XmlSyntax,
 };
+pub use source_map::{
+    NoopResolver, ResolvedLocation, SourceMap, XPathResolver, normalize_xpath, rule_hint,
+};
+pub use xml::{CompileError, CompiledXml, XmlCompiler};
 
 /// Crate version constant matching `Cargo.toml`.
 pub const CRATE_VERSION: &str = env!("CARGO_PKG_VERSION");

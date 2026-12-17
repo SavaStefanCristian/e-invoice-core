@@ -10,3 +10,9 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+e-invoice-schema = { workspace = true }
+jiff = { workspace = true }
+quick-xml = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

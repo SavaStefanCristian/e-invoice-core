@@ -19,6 +19,20 @@ pub fn read_xml_fixture(filename: &str) -> Result<String, std::io::Error> {
     fs::read_to_string(xml_fixtures_dir().join(filename))
 }
 
+/// Returns the path to the workspace-root canonical JSON `fixtures/` directory.
+#[must_use]
+pub fn canonical_fixtures_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("fixtures")
+}
+
+/// Reads a raw canonical JSON fixture relative to workspace-root `fixtures/`.
+pub fn read_canonical_fixture_raw(rel_path: &str) -> Result<String, std::io::Error> {
+    fs::read_to_string(canonical_fixtures_dir().join(rel_path))
+}
+
 /// Constructs a byte-exact minimal syntactically valid PDF 1.4 document (intentionally non-PDF/A-3b)
 /// for deterministic `veraPDF` REST smoke testing.
 #[must_use]
