@@ -6,7 +6,12 @@ no-default-features = false
 yanked = "deny"
 unmaintained = "workspace"
 unsound = "all"
-ignore = []
+# Temporary ignores for unreachable transitive quick-xml 0.38.4 inside Typst's CSL bibliography stack;
+# remove both entries once upstream citationberg/hayagriva/typst publishes a release on quick-xml >= 0.41.
+ignore = [
+    { id = "RUSTSEC-2026-0194", reason = "Unreachable transitive quick-xml 0.38.4 via typst-library 0.15.1 -> hayagriva 0.10.1 -> citationberg 0.7.0 (CSL bibliography parser unused by sandboxed pdf-renderer); workspace uses quick-xml >= 0.41" },
+    { id = "RUSTSEC-2026-0195", reason = "Unreachable transitive quick-xml 0.38.4 via typst-library 0.15.1 -> hayagriva 0.10.1 -> citationberg 0.7.0 (CSL bibliography parser unused by sandboxed pdf-renderer); workspace uses quick-xml >= 0.41" },
+]
 
 [licenses]
 # Deny-by-default: any license not listed here fails CI (blocks GPL/AGPL)
