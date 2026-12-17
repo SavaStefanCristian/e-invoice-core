@@ -246,7 +246,11 @@ name = "compliance-tests"
 version = "0.1.0"
 dependencies = [
  "e-invoice-schema",
+ "e-invoice-tier1",
  "e-invoice-validator-client",
+ "e-invoice-xml-cii",
+ "e-invoice-xml-ubl",
+ "serde_json",
 ]
 
 [[package]]
@@ -323,6 +327,11 @@ dependencies = [
 [[package]]
 name = "e-invoice-tier1"
 version = "0.1.0"
+dependencies = [
+ "e-invoice-schema",
+ "rust_decimal",
+ "serde_json",
+]
 
 [[package]]
 name = "e-invoice-validator-client"
@@ -339,10 +348,22 @@ dependencies = [
 [[package]]
 name = "e-invoice-xml-cii"
 version = "0.1.0"
+dependencies = [
+ "e-invoice-schema",
+ "jiff",
+ "quick-xml",
+ "serde_json",
+]
 
 [[package]]
 name = "e-invoice-xml-ubl"
 version = "0.1.0"
+dependencies = [
+ "e-invoice-schema",
+ "jiff",
+ "quick-xml",
+ "serde_json",
+]
 
 [[package]]
 name = "equivalent"

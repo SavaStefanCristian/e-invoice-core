@@ -95,7 +95,7 @@ pub enum VatCategoryCode {
     /// `Z` — Zero rated goods (requires rate `0`; forbids exemption reason).
     #[serde(rename = "Z")]
     ZeroRated,
-    /// `E` — Exempt from tax (allows rate `0` or absent rate; requires exemption reason).
+    /// `E` — Exempt from tax (requires rate `0` per `BR-E-05`/`06`/`07` and `BR-48`; requires exemption reason).
     #[serde(rename = "E")]
     Exempt,
     /// `AE` — VAT Reverse Charge (requires rate `0`; requires exemption reason and both VAT IDs).
@@ -127,54 +127,83 @@ impl VatCategoryCode {
         }
     }
 
-    /// Returns `true` if a VAT rate MUST NOT be present (`O`, per `BR-O-05`/`06`/`07`).
+    /// Returns `true` if a VAT rate MUST NOT be present at the line or document
+    /// allowance/charge level (`BT-152`, `BT-96`, `BT-103` for Category `O`, per
+    /// `BR-O-05`/`BR-O-06`/`BR-O-07`).
+    ///
+    /// Note: at the VAT breakdown (`BG-23`, `BT-119`) level, EN 16931 `BR-48` makes `BT-119`
+    /// optional for Category `O` while XRechnung `BR-DE-14` requires `0`. Use
+    /// [`Self::is_breakdown_rate_allowed`] for `BG-23` checks.
     #[must_use]
     pub const fn forbids_rate(self) -> bool {
         matches!(self, Self::NotSubjectToVat)
     }
 
-    /// Returns `true` if a strictly positive VAT rate (`> 0`) is required (`S`, per `BR-S-05`).
+    /// Returns `true` if a strictly positive VAT rate (`> 0`) is required (`S`, per `BR-S-05`/`06`/`07`).
     #[must_use]
     pub const fn requires_positive_rate(self) -> bool {
         matches!(self, Self::StandardRate)
     }
 
-    /// Returns `true` if an explicit VAT rate equal to `0` is required (`Z`, `AE`, `K`, `G`).
+    /// Returns `true` if an explicit VAT rate equal to `0` is required (`Z`, `E`, `AE`, `K`, `G`).
     #[must_use]
     pub const fn requires_zero_rate(self) -> bool {
         matches!(
             self,
             Self::ZeroRated
+                | Self::Exempt
                 | Self::ReverseCharge
                 | Self::IntraCommunitySupply
                 | Self::ExportOutsideEu
         )
     }
 
-    /// Returns `true` if VAT rate may be either `0` or omitted (`E`).
-    #[must_use]
-    pub const fn allows_zero_or_absent_rate(self) -> bool {
-        matches!(self, Self::Exempt)
-    }
-
-    /// Returns `true` if `rate` satisfies EN 16931 rate presence/value semantics for this category:
-    /// - `S`: `Some(r)` where `r > 0`
-    /// - `Z`, `AE`, `K`, `G`: `Some(r)` where `r == 0`
-    /// - `E`: `None` or `Some(r)` where `r == 0`
-    /// - `O`: `None`
+    /// Returns `true` if `rate` satisfies EN 16931 line / document allowance / document charge
+    /// VAT rate semantics (`BT-152`, `BT-96`, `BT-103`):
+    /// - `S`: `Some(r)` where `r > 0` (`BR-S-05`/`06`/`07`)
+    /// - `Z`, `E`, `AE`, `K`, `G`: `Some(r)` where `r == 0` (`BR-Z/E/AE/IC/G-05..07`)
+    /// - `O`: `None` (`BR-O-05`/`06`/`07`)
+    ///
+    /// For `BG-23` VAT breakdown entries (`BT-119`), use [`Self::is_breakdown_rate_allowed`].
     #[must_use]
     pub const fn is_rate_allowed(self, rate: Option<Rate>) -> bool {
         match self {
             Self::StandardRate => matches!(rate, Some(r) if r.is_positive()),
             Self::ZeroRated
+            | Self::Exempt
             | Self::ReverseCharge
             | Self::IntraCommunitySupply
             | Self::ExportOutsideEu => matches!(rate, Some(r) if r.is_zero()),
-            Self::Exempt => match rate {
-                None => true,
-                Some(r) => r.is_zero(),
-            },
             Self::NotSubjectToVat => rate.is_none(),
+        }
+    }
+
+    /// Returns `true` if `rate` satisfies VAT breakdown (`BG-23`, `BT-119`) rate semantics:
+    /// - `S`: `Some(r)` where `r > 0`
+    /// - `Z`, `E`, `AE`, `K`, `G`: `Some(r)` where `r == 0` (`BR-48`)
+    /// - `O`:
+    ///   - When `require_rate_for_not_subject == false` (EN 16931 / Factur-X / Peppol `BR-48`):
+    ///     `None` or `Some(0)`
+    ///   - When `require_rate_for_not_subject == true` (XRechnung `BR-DE-14`):
+    ///     `Some(0)` required
+    #[must_use]
+    pub const fn is_breakdown_rate_allowed(
+        self,
+        rate: Option<Rate>,
+        require_rate_for_not_subject: bool,
+    ) -> bool {
+        match self {
+            Self::NotSubjectToVat => {
+                if require_rate_for_not_subject {
+                    matches!(rate, Some(r) if r.is_zero())
+                } else {
+                    match rate {
+                        None => true,
+                        Some(r) => r.is_zero(),
+                    }
+                }
+            }
+            _ => self.is_rate_allowed(rate),
         }
     }
 
@@ -881,43 +910,45 @@ mod tests {
         assert!(!VatCategoryCode::StandardRate.is_rate_allowed(zero));
         assert!(!VatCategoryCode::StandardRate.is_rate_allowed(None));
 
-        // Z, AE, K, G: explicit 0 rate required
+        // Z, E, AE, K, G: explicit 0 rate required
         for cat in [
             VatCategoryCode::ZeroRated,
+            VatCategoryCode::Exempt,
             VatCategoryCode::ReverseCharge,
             VatCategoryCode::IntraCommunitySupply,
             VatCategoryCode::ExportOutsideEu,
         ] {
             assert!(cat.requires_zero_rate(), "{cat:?} must require zero rate");
             assert!(!cat.forbids_rate());
-            assert!(!cat.allows_zero_or_absent_rate());
             assert!(cat.is_rate_allowed(zero));
             assert!(cat.is_rate_allowed(zero_2dp));
             assert!(!cat.is_rate_allowed(None));
             assert!(!cat.is_rate_allowed(pos));
+            assert!(cat.is_breakdown_rate_allowed(zero, false));
+            assert!(cat.is_breakdown_rate_allowed(zero, true));
+            assert!(!cat.is_breakdown_rate_allowed(None, false));
+            assert!(!cat.is_breakdown_rate_allowed(None, true));
         }
         assert!(VatCategoryCode::ZeroRated.forbids_exemption_reason());
+        assert!(VatCategoryCode::Exempt.requires_exemption_reason());
         assert!(VatCategoryCode::ReverseCharge.requires_exemption_reason());
         assert!(VatCategoryCode::IntraCommunitySupply.requires_exemption_reason());
         assert!(VatCategoryCode::ExportOutsideEu.requires_exemption_reason());
 
-        // E: allows 0 or None; requires exemption reason
-        assert!(VatCategoryCode::Exempt.allows_zero_or_absent_rate());
-        assert!(!VatCategoryCode::Exempt.requires_zero_rate());
-        assert!(!VatCategoryCode::Exempt.forbids_rate());
-        assert!(VatCategoryCode::Exempt.requires_exemption_reason());
-        assert!(VatCategoryCode::Exempt.is_rate_allowed(None));
-        assert!(VatCategoryCode::Exempt.is_rate_allowed(zero));
-        assert!(VatCategoryCode::Exempt.is_rate_allowed(zero_2dp));
-        assert!(!VatCategoryCode::Exempt.is_rate_allowed(pos));
-
-        // O: forbids rate; requires exemption reason
+        // O: forbids rate at line/allowance/charge level (BR-O-05/06/07);
+        // BG-23 allows None or 0 under EN 16931 BR-48 and requires 0 under XRechnung BR-DE-14.
         assert!(VatCategoryCode::NotSubjectToVat.forbids_rate());
         assert!(!VatCategoryCode::NotSubjectToVat.requires_zero_rate());
         assert!(VatCategoryCode::NotSubjectToVat.requires_exemption_reason());
         assert!(VatCategoryCode::NotSubjectToVat.is_rate_allowed(None));
         assert!(!VatCategoryCode::NotSubjectToVat.is_rate_allowed(zero));
         assert!(!VatCategoryCode::NotSubjectToVat.is_rate_allowed(pos));
+        assert!(VatCategoryCode::NotSubjectToVat.is_breakdown_rate_allowed(None, false));
+        assert!(VatCategoryCode::NotSubjectToVat.is_breakdown_rate_allowed(zero, false));
+        assert!(!VatCategoryCode::NotSubjectToVat.is_breakdown_rate_allowed(pos, false));
+        assert!(!VatCategoryCode::NotSubjectToVat.is_breakdown_rate_allowed(None, true));
+        assert!(VatCategoryCode::NotSubjectToVat.is_breakdown_rate_allowed(zero, true));
+        assert!(!VatCategoryCode::NotSubjectToVat.is_breakdown_rate_allowed(pos, true));
     }
 
     #[test]

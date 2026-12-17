@@ -23,7 +23,10 @@
     "trading_name": null,
     "vat_id": null,
     "tax_registration_id": "12/345/67890",
-    "legal_registration_id": null,
+    "legal_registration_id": {
+      "id": "HRA 54321",
+      "scheme_id": null
+    },
     "electronic_address": {
       "scheme_id": "EM",
       "value": "billing@alpen-example.invalid"
