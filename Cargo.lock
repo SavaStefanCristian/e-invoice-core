@@ -710,6 +710,15 @@ name = "e-invoice-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "e-invoice-pdf",
+ "e-invoice-schema",
+ "e-invoice-tier1",
+ "e-invoice-validator-client",
+ "e-invoice-xml-cii",
+ "e-invoice-xml-ubl",
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]
