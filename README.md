@@ -1,6 +1,6 @@
 # e-invoice-core
 
-High-assurance, pure-Rust EU e-invoice compiler and compliance toolchain targeting EN 16931 (XRechnung, Factur-X / ZUGFeRD, and Peppol BIS) with deterministic CII/UBL XML generation and sandboxed PDF/A-3b rendering.
+Pure-Rust EU e-invoice compiler and compliance toolchain targeting EN 16931 (XRechnung, Factur-X / ZUGFeRD, and Peppol BIS) with deterministic CII/UBL XML generation and sandboxed PDF/A-3b rendering.
 
 > **Status:** `v0.1.0` (Gates 1–5 complete). All library crates, the standalone `e-invoice` CLI binary, synthetic golden fixtures, and local Docker KoSIT + `veraPDF` compliance tests are implemented. See [`SPEC.md`](SPEC.md) for the full technical specification and [`CHANGELOG.md`](CHANGELOG.md) for release notes.
 
