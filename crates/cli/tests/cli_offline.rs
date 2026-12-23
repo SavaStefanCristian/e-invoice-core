@@ -92,6 +92,12 @@ fn help_and_version_exit_zero_and_usage_errors_exit_one() -> TestResult {
         let out = run_cli(args)?;
         assert_eq!(exit_code(&out), Some(0), "args={args:?}");
         assert!(!out.stdout.is_empty());
+        if flag == "--version" {
+            assert_eq!(
+                String::from_utf8(out.stdout)?,
+                format!("e-invoice {}\n", env!("CARGO_PKG_VERSION")),
+            );
+        }
     }
 
     // Usage errors MUST exit 1 (never clap's default 2, reserved for compliance failures).

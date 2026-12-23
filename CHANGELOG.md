@@ -1,0 +1,30 @@
+# Changelog
+
+All notable changes to `e-invoice-core` will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-23
+
+Initial open-source release completing Gates 1–5 of `e-invoice-core`.
+
+### Added
+- **Canonical EN 16931 Schema & Profile Registry (`e-invoice-schema`):** Strict `schema_version: "1.0"` JSON invoice/credit-note domain model with `rust_decimal` string-encoded money, price, quantity, and rate primitives, pinned CEN EN 16931 `1.3.16` code-list tables, JSON Schema (2020-12) export, and immutable profile registry (`en16931-cii`, `en16931-ubl`, `facturx-1.09.2-en16931`, `xrechnung-3.0.2-cii`, `xrechnung-3.0.2-ubl`, `peppol-bis-3.0`).
+- **Pure-Rust Tier-1 Preflight Validator (`e-invoice-tier1`):** Offline structural, code-list, VAT category invariant, exact EN 16931 arithmetic (`BR-CO-10`..`BR-CO-17`), and XRechnung 3.0.2 / Peppol BIS 3.0 overlay checks emitting unified `Diagnostic` reports with RFC 6901 JSON Pointers.
+- **Deterministic XML Compilers & Source Maps (`e-invoice-xml-cii`, `e-invoice-xml-ubl`):** UN/CEFACT CII D16B and OASIS UBL 2.1 (`Invoice` / `CreditNote`) compilers with synchronized `XML XPath -> RFC 6901 JSON Pointer` source maps and missing-field rule overrides.
+- **Sandboxed Typst PDF/A-3b & SVG Renderer (`e-invoice-pdf`):** Offline `VirtualWorld` Typst renderer with bundled SIL OFL fonts (`Inter`, `IBM Plex Sans`, `Liberation Sans`), structured `LayoutConfig` (`classic-eu`, `modern-minimal`, `compact-b2b`; locales `en`, `de`, `fr`, `nl`, `ro`, `es`), PNG/SVG logo validation, ISO 19005-3 `/AF` + `/EmbeddedFiles` attachment, and safe Factur-X/ZUGFeRD/XRechnung XMP extension schema merging.
+- **Local Compliance Oracle Client & Suite (`e-invoice-validator-client`, `compliance-tests`, `compliance/`):** Checksum-pinned Docker Compose oracle setup (`KoSIT Validator 1.6.3`, XRechnung 3.0.2, Factur-X 1.09.2, `veraPDF 1.30.4`), SVRL/JSON report normalizers, and synthetic golden valid/invalid fixtures (`fixtures/`).
+- **Standalone CLI (`e-invoice-cli` / `e-invoice`):** Native binary providing `compile`, `validate`, `preview-svg`, `schema`, and `profiles` subcommands with deterministic exit codes (`0` success, `1` operational error, `2` compliance/validation failure).
+- **Release Automation:** Tag-triggered GitHub Actions release workflow building, smoke-testing, packaging, and checksum-verifying prebuilt binaries across Linux (`x86_64`, `aarch64`), macOS (`aarch64`), and Windows (`x86_64`).
+
+### Known Scope & Limitations
+- Pre-`1.0` (`0.1.0`) release: Rust crate APIs and CLI flags may still evolve before `1.0.0`.
+- Outbound compilation and validation only; inbound XML/PDF-to-JSON parsing is out of scope for `v0.1.0`.
+- No network transport or clearance integrations (Peppol AS4, PDP, SdI, e-Factura) and no non-EN 16931 national tax schemas (e.g., KSeF).
+- Peppol BIS 3.0 is validated via Tier-1 Rust rules and UBL compilation; its optional local KoSIT oracle bundle remains opt-in in `compliance/versions.lock`.
+
+[Unreleased]: https://github.com/SavaStefanCristian/e-invoice-core/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/SavaStefanCristian/e-invoice-core/releases/tag/v0.1.0

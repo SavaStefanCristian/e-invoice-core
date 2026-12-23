@@ -27,7 +27,7 @@ pub(crate) enum Command {
     PreviewSvg(PreviewSvgArgs),
     /// Export the JSON Schema (2020-12) for canonical `Invoice` or `LayoutConfig` JSON documents.
     Schema(SchemaArgs),
-    /// List all registered v1.0 e-invoice profiles from the workspace profile registry.
+    /// List all registered e-invoice profiles from the workspace profile registry.
     Profiles(ProfilesArgs),
 }
 

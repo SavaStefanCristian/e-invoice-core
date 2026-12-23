@@ -55,7 +55,7 @@ pub enum ProfileOverlay {
     PeppolBis30,
 }
 
-/// Versioned profile identifier supported by `e-invoice-core` v1.0.
+/// Versioned profile identifier supported by `e-invoice-core`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 pub enum ProfileId {
     /// Plain CEN EN 16931 over UN/CEFACT CII D16B (`en16931-cii`).
@@ -280,7 +280,7 @@ const ALL_PROFILES: &[ProfileSpec] = &[
     SPEC_PEPPOL_BIS_3_0,
 ];
 
-/// Immutable registry of all supported v1.0 e-invoice profiles.
+/// Immutable registry of all supported e-invoice profiles.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ProfileRegistry;
 

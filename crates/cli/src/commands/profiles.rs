@@ -9,7 +9,7 @@ use crate::commands::CommandOutcome;
 use crate::error::CliError;
 use crate::output::{ProfileSummary, write_profiles};
 
-/// Executes `e-invoice profiles`, listing all registered v1.0 profiles deterministically.
+/// Executes `e-invoice profiles`, listing all registered profiles deterministically.
 pub(crate) fn run(args: ProfilesArgs, stdout: &mut dyn Write) -> Result<CommandOutcome, CliError> {
     let summaries: Vec<ProfileSummary> = ProfileRegistry::all()
         .iter()
