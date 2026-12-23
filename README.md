@@ -2,7 +2,7 @@
 
 High-assurance, pure-Rust EU e-invoice compiler and compliance toolchain targeting EN 16931 (XRechnung, Factur-X / ZUGFeRD, and Peppol BIS) with deterministic CII/UBL XML generation and sandboxed PDF/A-3b rendering.
 
-> **Status:** Gates 1–5 complete (v0.1 core milestone). All library crates, the standalone `e-invoice` CLI binary, synthetic golden fixtures, and local Docker KoSIT + `veraPDF` compliance tests are implemented. See [`SPEC.md`](SPEC.md) for the full technical specification.
+> **Status:** `v0.1.0` (Gates 1–5 complete). All library crates, the standalone `e-invoice` CLI binary, synthetic golden fixtures, and local Docker KoSIT + `veraPDF` compliance tests are implemented. See [`SPEC.md`](SPEC.md) for the full technical specification and [`CHANGELOG.md`](CHANGELOG.md) for release notes.
 
 ## Roadmap & Acceptance Gates
 
@@ -12,9 +12,9 @@ High-assurance, pure-Rust EU e-invoice compiler and compliance toolchain targeti
 | Gate 2 | Checksum-pinned local Docker compliance oracles (KoSIT Validator + `veraPDF` REST) and client (`crates/validator-client`) | Complete |
 | Gate 3 | Pure-Rust Tier-1 validator (`crates/tier1-validator`), CII D16B & UBL 2.1 compilers (`crates/xml-cii`, `crates/xml-ubl`), and `SourceMap` | Complete |
 | Gate 4 | Sandboxed Typst PDF/A-3b & SVG renderer with Factur-X/ZUGFeRD/XRechnung XMP merging (`crates/pdf-renderer`) | Complete |
-| Gate 5 | Standalone `e-invoice` CLI (`crates/cli`), offline & Docker-backed end-to-end tests, and v0.1 documentation | Complete |
+| Gate 5 | Standalone `e-invoice` CLI (`crates/cli`), offline & Docker-backed end-to-end tests, and `v0.1.0` documentation | Complete |
 
-## Supported Profiles (`v0.1`)
+## Supported Profiles (`v0.1.0`)
 
 | Profile ID | XML Syntax | Hybrid PDF/A-3b | Embedded XML |
 | :--- | :--- | :--- | :--- |
@@ -24,6 +24,54 @@ High-assurance, pure-Rust EU e-invoice compiler and compliance toolchain targeti
 | `xrechnung-3.0.2-cii` | CII D16B | Optional | `xrechnung.xml` |
 | `xrechnung-3.0.2-ubl` | UBL 2.1 | No | — |
 | `peppol-bis-3.0` | UBL 2.1 | No | — |
+
+## Installation
+
+### Prebuilt Binaries (GitHub Releases)
+
+Download the archive for your platform together with `SHA256SUMS.txt` from [GitHub Releases](https://github.com/SavaStefanCristian/e-invoice-core/releases):
+
+| Platform | Target Triple | Archive |
+| :--- | :--- | :--- |
+| Linux (`x86_64`) | `x86_64-unknown-linux-gnu` | `e-invoice-v0.1.0-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux (`arm64`) | `aarch64-unknown-linux-gnu` | `e-invoice-v0.1.0-aarch64-unknown-linux-gnu.tar.gz` |
+| macOS (Apple Silicon) | `aarch64-apple-darwin` | `e-invoice-v0.1.0-aarch64-apple-darwin.tar.gz` |
+| Windows (`x86_64`) | `x86_64-pc-windows-msvc` | `e-invoice-v0.1.0-x86_64-pc-windows-msvc.zip` |
+
+Verify the checksum before extracting:
+
+```bash
+# Linux (example: x86_64)
+sha256sum --ignore-missing -c SHA256SUMS.txt
+tar -xzf e-invoice-v0.1.0-x86_64-unknown-linux-gnu.tar.gz
+./e-invoice-v0.1.0-x86_64-unknown-linux-gnu/e-invoice --version
+
+# macOS (Apple Silicon)
+shasum -a 256 --ignore-missing -c SHA256SUMS.txt
+tar -xzf e-invoice-v0.1.0-aarch64-apple-darwin.tar.gz
+./e-invoice-v0.1.0-aarch64-apple-darwin/e-invoice --version
+```
+
+```powershell
+# Windows (PowerShell)
+Get-FileHash .\e-invoice-v0.1.0-x86_64-pc-windows-msvc.zip -Algorithm SHA256
+# Compare the hash against the matching line in SHA256SUMS.txt, then extract:
+Expand-Archive .\e-invoice-v0.1.0-x86_64-pc-windows-msvc.zip -DestinationPath .
+.\e-invoice-v0.1.0-x86_64-pc-windows-msvc\e-invoice.exe --version
+```
+
+### Build from Source
+
+Requires the Rust toolchain pinned in [`rust-toolchain.toml`](rust-toolchain.toml) (installed automatically by `rustup`):
+
+```bash
+# Build the release CLI binary
+cargo build --release --locked -p e-invoice-cli --bin e-invoice
+./target/release/e-invoice --version
+
+# Or install directly into ~/.cargo/bin
+cargo install --locked --path crates/cli
+```
 
 ## CLI Usage (`e-invoice`)
 

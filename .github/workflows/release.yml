@@ -1,0 +1,458 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to dry-run (e.g. v0.1.0). Defaults to v<workspace.package.version>. Never publishes a GitHub Release."
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  preflight:
+    name: Preflight & Quality Gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Automatically installs the exact channel & components pinned in rust-toolchain.toml
+      - name: Activate pinned Rust toolchain
+        run: rustup show active-toolchain
+
+      - name: Verify release tag, workspace versions & CHANGELOG.md
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import pathlib
+          import re
+          import subprocess
+          import sys
+          import tomllib
+
+          cargo_toml = tomllib.loads(pathlib.Path("Cargo.toml").read_text(encoding="utf-8"))
+          workspace_version = cargo_toml["workspace"]["package"]["version"]
+
+          event_name = os.environ["EVENT_NAME"]
+          if event_name == "push":
+              tag = os.environ["REF_NAME"].strip()
+          else:
+              tag = os.environ.get("INPUT_TAG", "").strip() or f"v{workspace_version}"
+
+          semver_tag_re = re.compile(
+              r"^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+              r"(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$"
+          )
+          if not semver_tag_re.match(tag):
+              sys.exit(f"Invalid release tag '{tag}': expected SemVer tag matching vMAJOR.MINOR.PATCH[-PRERELEASE]")
+
+          tag_version = tag[1:]
+          if tag_version != workspace_version:
+              sys.exit(
+                  f"Version mismatch: tag '{tag}' resolves to '{tag_version}', "
+                  f"but Cargo.toml [workspace.package].version is '{workspace_version}'"
+              )
+
+          metadata = json.loads(
+              subprocess.check_output(
+                  ["cargo", "metadata", "--no-deps", "--format-version", "1", "--locked"],
+                  text=True,
+              )
+          )
+          mismatches = [
+              f"{pkg['name']}={pkg['version']}"
+              for pkg in metadata["packages"]
+              if pkg["version"] != workspace_version
+          ]
+          if mismatches:
+              sys.exit(
+                  f"Workspace member version mismatch (expected {workspace_version}): {', '.join(mismatches)}"
+              )
+
+          changelog = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          heading_re = re.compile(
+              rf"^## \[{re.escape(workspace_version)}\](?:\s+-\s+.+)?\s*$",
+              re.MULTILINE,
+          )
+          match = heading_re.search(changelog)
+          if not match:
+              sys.exit(f"CHANGELOG.md is missing a '## [{workspace_version}]' section")
+
+          rest = changelog[match.end():]
+          next_heading = re.search(r"^(?:## \[|\[[^\]]+\]:\s+https?://)", rest, re.MULTILINE)
+          section_body = (rest[:next_heading.start()] if next_heading else rest).strip()
+          if not section_body:
+              sys.exit(f"CHANGELOG.md section '## [{workspace_version}]' is empty")
+
+          is_prerelease = "true" if "-" in tag_version else "false"
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"tag={tag}\n")
+              out.write(f"version={workspace_version}\n")
+              out.write(f"is_prerelease={is_prerelease}\n")
+
+          print(f"Verified tag={tag} version={workspace_version} is_prerelease={is_prerelease}")
+          PY
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-preflight
+          cache-on-failure: true
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (all targets, warnings denied)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Pure-Rust unit & CLI tests
+        run: cargo test --workspace --exclude compliance-tests --locked
+
+      - name: Check rustdoc builds cleanly
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --workspace --no-deps --locked
+
+      - name: Licenses & security advisories
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check
+          arguments: --locked
+
+  build:
+    name: Build (${{ matrix.target }})
+    needs: [preflight]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-24.04
+            bin_ext: ""
+            archive_ext: tar.gz
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            bin_ext: ""
+            archive_ext: tar.gz
+          - target: aarch64-apple-darwin
+            os: macos-15
+            bin_ext: ""
+            archive_ext: tar.gz
+          - target: x86_64-pc-windows-msvc
+            os: windows-2025
+            bin_ext: ".exe"
+            archive_ext: zip
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Activate pinned Rust toolchain
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          rustup show active-toolchain
+          rustup target add "$TARGET"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-${{ matrix.target }}
+          cache-on-failure: true
+
+      - name: Build release binary
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            export AWS_LC_SYS_PREBUILT_NASM=1
+          fi
+          cargo build --release --locked -p e-invoice-cli --bin e-invoice --target "$TARGET"
+
+      - name: Smoke test native release binary
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          BIN_EXT: ${{ matrix.bin_ext }}
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          set -euo pipefail
+          BIN="target/${TARGET}/release/e-invoice${BIN_EXT}"
+          test -f "$BIN"
+
+          ACTUAL_VERSION="$("$BIN" --version | tr -d '\r')"
+          EXPECTED_VERSION="e-invoice ${RELEASE_VERSION}"
+          if [ "$ACTUAL_VERSION" != "$EXPECTED_VERSION" ]; then
+            echo "Version mismatch: expected '${EXPECTED_VERSION}', got '${ACTUAL_VERSION}'" >&2
+            exit 1
+          fi
+
+          PROFILES_JSON="$("$BIN" profiles --format json)"
+          echo "$PROFILES_JSON" | grep -q '"facturx-1.09.2-en16931"'
+          echo "$PROFILES_JSON" | grep -q '"xrechnung-3.0.2-ubl"'
+
+          VALIDATE_OUT="$("$BIN" validate \
+            --profile xrechnung-3.0.2-ubl \
+            --input fixtures/valid/01_standard_domestic_b2b.json \
+            --format text | tr -d '\r')"
+          case "$VALIDATE_OUT" in
+            "VALID |"*) ;;
+            *)
+              echo "Unexpected validate output: ${VALIDATE_OUT}" >&2
+              exit 1
+              ;;
+          esac
+
+          SMOKE_DIR="$(mktemp -d)"
+          trap 'rm -rf "$SMOKE_DIR"' EXIT
+          "$BIN" compile \
+            --profile facturx-1.09.2-en16931 \
+            --input fixtures/valid/01_standard_domestic_b2b.json \
+            --out-xml "${SMOKE_DIR}/invoice.xml" \
+            --out-pdf "${SMOKE_DIR}/invoice.pdf" \
+            --format text
+          test -s "${SMOKE_DIR}/invoice.xml"
+          test -s "${SMOKE_DIR}/invoice.pdf"
+
+      - name: Package release archive (Unix)
+        if: matrix.archive_ext == 'tar.gz'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+        run: |
+          set -euo pipefail
+          STEM="e-invoice-${RELEASE_TAG}-${TARGET}"
+          STAGE="dist/${STEM}"
+          rm -rf dist
+          mkdir -p "$STAGE"
+          cp "target/${TARGET}/release/e-invoice" "${STAGE}/e-invoice"
+          chmod 755 "${STAGE}/e-invoice"
+          cp LICENSE README.md "$STAGE/"
+          tar -C dist -czf "dist/${STEM}.tar.gz" "$STEM"
+
+          ARCHIVE_LIST="$(tar -tzf "dist/${STEM}.tar.gz")"
+          echo "$ARCHIVE_LIST"
+          for required in "${STEM}/e-invoice" "${STEM}/LICENSE" "${STEM}/README.md"; do
+            echo "$ARCHIVE_LIST" | grep -Fxq "$required"
+          done
+
+      - name: Package release archive (Windows)
+        if: matrix.archive_ext == 'zip'
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $stem = "e-invoice-$($env:RELEASE_TAG)-$($env:TARGET)"
+          $stage = Join-Path "dist" $stem
+          if (Test-Path "dist") { Remove-Item -Recurse -Force "dist" }
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+          Copy-Item "target/$($env:TARGET)/release/e-invoice.exe" (Join-Path $stage "e-invoice.exe")
+          Copy-Item "LICENSE" (Join-Path $stage "LICENSE")
+          Copy-Item "README.md" (Join-Path $stage "README.md")
+          $archive = Join-Path "dist" "$stem.zip"
+          Compress-Archive -Path $stage -DestinationPath $archive -Force
+
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $archive))
+          try {
+            $entries = @($zip.Entries | ForEach-Object { $_.FullName -replace '\\', '/' })
+            $entries | ForEach-Object { Write-Output $_ }
+            foreach ($required in @("$stem/e-invoice.exe", "$stem/LICENSE", "$stem/README.md")) {
+              if ($entries -notcontains $required) {
+                throw "Missing expected zip entry: $required"
+              }
+            }
+          } finally {
+            $zip.Dispose()
+          }
+
+      - name: Upload target archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ matrix.target }}
+          path: dist/e-invoice-${{ needs.preflight.outputs.tag }}-${{ matrix.target }}.${{ matrix.archive_ext }}
+          if-no-files-found: error
+          retention-days: 7
+
+  assemble:
+    name: Assemble Checksums & Release Notes
+    needs: [preflight, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download target archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate and verify deterministic SHA256SUMS.txt
+        env:
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+        run: |
+          set -euo pipefail
+          cd release-assets
+          ARCHIVES=(
+            "e-invoice-${RELEASE_TAG}-aarch64-apple-darwin.tar.gz"
+            "e-invoice-${RELEASE_TAG}-aarch64-unknown-linux-gnu.tar.gz"
+            "e-invoice-${RELEASE_TAG}-x86_64-pc-windows-msvc.zip"
+            "e-invoice-${RELEASE_TAG}-x86_64-unknown-linux-gnu.tar.gz"
+          )
+          for file in "${ARCHIVES[@]}"; do
+            test -s "$file"
+          done
+          LC_ALL=C sha256sum "${ARCHIVES[@]}" > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+
+      - name: Extract release notes from CHANGELOG.md
+        env:
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+          IS_PRERELEASE: ${{ needs.preflight.outputs.is_prerelease }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import re
+          import sys
+
+          tag = os.environ["RELEASE_TAG"]
+          version = os.environ["RELEASE_VERSION"]
+          changelog = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+
+          heading_re = re.compile(
+              rf"^## \[{re.escape(version)}\](?:\s+-\s+.+)?\s*$",
+              re.MULTILINE,
+          )
+          match = heading_re.search(changelog)
+          if not match:
+              sys.exit(f"CHANGELOG.md is missing a '## [{version}]' section")
+
+          rest = changelog[match.end():]
+          next_heading = re.search(r"^(?:## \[|\[[^\]]+\]:\s+https?://)", rest, re.MULTILINE)
+          body = (rest[:next_heading.start()] if next_heading else rest).strip()
+          if not body:
+              sys.exit(f"CHANGELOG.md section '## [{version}]' is empty")
+
+          checksums = pathlib.Path("release-assets/SHA256SUMS.txt").read_text(encoding="utf-8").strip()
+          notes = "\n".join([
+              body,
+              "",
+              "### Verification (`SHA256SUMS.txt`)",
+              "",
+              "Verify downloaded archives against `SHA256SUMS.txt` before extracting:",
+              "",
+              "```bash",
+              "# Linux",
+              "sha256sum --ignore-missing -c SHA256SUMS.txt",
+              "# macOS",
+              "shasum -a 256 --ignore-missing -c SHA256SUMS.txt",
+              "```",
+              "",
+              "```text",
+              checksums,
+              "```",
+              "",
+          ])
+          pathlib.Path("release-notes.md").write_text(notes, encoding="utf-8")
+
+          mode = "Release publish" if os.environ["EVENT_NAME"] == "push" else "Dry-run (no GitHub Release published)"
+          summary = "\n".join([
+              f"## Release Bundle Preview — `{tag}`",
+              "",
+              f"- **Mode:** {mode}",
+              f"- **Pre-release:** `{os.environ['IS_PRERELEASE']}`",
+              "",
+              notes,
+          ])
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
+              fh.write(summary)
+          PY
+
+      - name: Upload assembled release bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-bundle-${{ needs.preflight.outputs.tag }}
+          path: |
+            release-assets/
+            release-notes.md
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub Release
+    needs: [preflight, assemble]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download assembled release bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-bundle-${{ needs.preflight.outputs.tag }}
+          path: bundle
+
+      - name: Verify checksums and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+          IS_PRERELEASE: ${{ needs.preflight.outputs.is_prerelease }}
+        run: |
+          set -euo pipefail
+          (
+            cd bundle/release-assets
+            sha256sum -c SHA256SUMS.txt
+          )
+
+          args=(
+            release create "$RELEASE_TAG"
+            --repo "$GH_REPO"
+            --title "e-invoice-core ${RELEASE_TAG}"
+            --notes-file bundle/release-notes.md
+            --verify-tag
+          )
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            args+=(--prerelease)
+          fi
+
+          gh "${args[@]}" \
+            "bundle/release-assets/e-invoice-${RELEASE_TAG}-aarch64-apple-darwin.tar.gz" \
+            "bundle/release-assets/e-invoice-${RELEASE_TAG}-aarch64-unknown-linux-gnu.tar.gz" \
+            "bundle/release-assets/e-invoice-${RELEASE_TAG}-x86_64-pc-windows-msvc.zip" \
+            "bundle/release-assets/e-invoice-${RELEASE_TAG}-x86_64-unknown-linux-gnu.tar.gz" \
+            "bundle/release-assets/SHA256SUMS.txt"
