@@ -58,6 +58,16 @@ fn valid_synthetic_xml_samples_return_200_and_match_expected_scenarios() {
             DocumentTypeCode::CommercialInvoice,
             "facturx_1_09_2_en16931_cii.xml",
         ),
+        (
+            ProfileId::PeppolBis30,
+            DocumentTypeCode::CommercialInvoice,
+            "peppol_bis_3_0_ubl_invoice.xml",
+        ),
+        (
+            ProfileId::PeppolBis30,
+            DocumentTypeCode::CreditNote,
+            "peppol_bis_3_0_ubl_creditnote.xml",
+        ),
     ];
 
     for (profile, doc_type, fixture) in cases {
@@ -78,6 +88,14 @@ fn valid_synthetic_xml_samples_return_200_and_match_expected_scenarios() {
         assert_eq!(res.report.profile, profile);
         assert_eq!(res.report.tier, ValidationTier::Tier2Kosit);
         assert_eq!(res.report.error_count(), 0);
+        if profile == ProfileId::PeppolBis30 {
+            assert_eq!(
+                res.report.warning_count(),
+                0,
+                "{fixture} emitted unexpected Peppol warnings: {:?}",
+                res.report.diagnostics
+            );
+        }
         assert_eq!(
             res.kosit_report.matched_scenario.as_deref(),
             Some(profile.spec().kosit_scenario_for(doc_type)),
@@ -192,7 +210,64 @@ fn mutated_samples_return_406_with_parseable_svrl_diagnostics_across_daemons() {
         res_fx.report.diagnostics
     );
 
-    // 5. Mutate UBL to trigger XSD schema error (invalid date format -> cvc-*)
+    // 5. Mutate Peppol UBL on isolated Peppol daemon (:8083): BR-CO-15, PEPPOL-EN16931-R010, CL008
+    let peppol_ubl = read_xml_fixture("peppol_bis_3_0_ubl_invoice.xml").expect("read peppol ubl");
+    let mutated_peppol_co15 = peppol_ubl.replace(
+        "<cbc:TaxInclusiveAmount currencyID=\"EUR\">1190.00</cbc:TaxInclusiveAmount>",
+        "<cbc:TaxInclusiveAmount currencyID=\"EUR\">1200.00</cbc:TaxInclusiveAmount>",
+    );
+    let res_peppol_co15 = oracle
+        .validate_xml_detailed(
+            ProfileId::PeppolBis30,
+            mutated_peppol_co15.as_bytes(),
+            Some(&TestRuleResolver),
+        )
+        .expect("406 for Peppol BR-CO-15");
+    assert_eq!(res_peppol_co15.http_status, 406);
+    assert!(!res_peppol_co15.report.valid);
+    let peppol_co15_diag = res_peppol_co15
+        .report
+        .diagnostics
+        .iter()
+        .find(|d| d.rule_id == "BR-CO-15")
+        .unwrap_or_else(|| {
+            panic!(
+                "expected BR-CO-15 from Peppol daemon, got: {:?}",
+                res_peppol_co15.report.diagnostics
+            )
+        });
+    assert_eq!(
+        peppol_co15_diag.json_pointer.as_deref(),
+        Some("/totals/tax_inclusive_amount")
+    );
+    assert!(
+        peppol_co15_diag
+            .xml_xpath
+            .as_deref()
+            .is_some_and(|x| !x.is_empty())
+    );
+
+    let missing_buyer_eas = peppol_ubl.replace(
+        "<cbc:EndpointID schemeID=\"9930\">DE888888888</cbc:EndpointID>",
+        "",
+    );
+    let res_peppol_r010 = oracle
+        .validate_xml_detailed(ProfileId::PeppolBis30, missing_buyer_eas.as_bytes(), None)
+        .expect("406 for Peppol R010");
+    assert_eq!(res_peppol_r010.http_status, 406);
+    assert!(res_peppol_r010.report.has_rule("PEPPOL-EN16931-R010"));
+
+    let em_scheme = peppol_ubl.replace(
+        "<cbc:EndpointID schemeID=\"9930\">DE999999999</cbc:EndpointID>",
+        "<cbc:EndpointID schemeID=\"EM\">billing@nordlicht-example.invalid</cbc:EndpointID>",
+    );
+    let res_peppol_cl008 = oracle
+        .validate_xml_detailed(ProfileId::PeppolBis30, em_scheme.as_bytes(), None)
+        .expect("406 for Peppol CL008");
+    assert_eq!(res_peppol_cl008.http_status, 406);
+    assert!(res_peppol_cl008.report.has_rule("PEPPOL-EN16931-CL008"));
+
+    // 6. Mutate UBL to trigger XSD schema error (invalid date format -> cvc-*)
     let bad_xsd = xr_ubl.replace(
         "<cbc:IssueDate>2026-10-15</cbc:IssueDate>",
         "<cbc:IssueDate>not-a-date</cbc:IssueDate>",
@@ -254,10 +329,21 @@ fn protocol_errors_distinguish_unmatched_malformed_mismatch_and_unconfigured_pep
         "expected ScenarioMismatch, got: {mismatch:?}"
     );
 
-    // 4. Default endpoints keep Peppol deferred -> OracleError::EndpointNotConfigured
-    let default_oracle =
-        OracleClient::new(OracleEndpoints::local_defaults()).expect("default oracle");
-    let peppol_err = default_oracle
+    // 4. Plain EN 16931 UBL XML sent to kosit-peppol (:8083) -> OracleError::UnmatchedScenario
+    let peppol_unmatched = oracle
+        .validate_xml(ProfileId::PeppolBis30, en_ubl.as_bytes())
+        .expect_err("plain EN 16931 XML must not match a scenario on kosit-peppol");
+    assert!(
+        matches!(peppol_unmatched, OracleError::UnmatchedScenario { .. }),
+        "expected UnmatchedScenario on kosit-peppol, got: {peppol_unmatched:?}"
+    );
+
+    // 5. Explicit `kosit_peppol_url = None` -> OracleError::EndpointNotConfigured
+    let mut endpoints_without_peppol = OracleEndpoints::local_defaults();
+    endpoints_without_peppol.kosit_peppol_url = None;
+    let disabled_peppol_oracle =
+        OracleClient::new(endpoints_without_peppol).expect("oracle without peppol");
+    let peppol_err = disabled_peppol_oracle
         .validate_xml(ProfileId::PeppolBis30, en_ubl.as_bytes())
         .expect_err("unconfigured Peppol must return EndpointNotConfigured");
     assert!(

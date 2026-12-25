@@ -112,14 +112,20 @@ cargo run -p e-invoice-cli -- preview-svg \
 
 ### Optional Local Oracle Verification (Docker)
 
-After starting the pinned local containers (`just oracle-up`):
+After starting the four pinned local oracle containers with `just oracle-up` (`kosit-xrechnung` `:8081`, `kosit-facturx` `:8082`, `kosit-peppol` `:8083`, and `verapdf` `:8084`):
 
 ```bash
-# Tier-2 KoSIT validation (resolves SVRL XPaths back to RFC 6901 JSON Pointers)
+# Tier-2 KoSIT validation for XRechnung 3.0.2 (resolves SVRL XPaths back to RFC 6901 JSON Pointers)
 cargo run -p e-invoice-cli -- validate \
   --profile xrechnung-3.0.2-ubl \
   --input fixtures/valid/01_standard_domestic_b2b.json \
   --kosit-url http://127.0.0.1:8081
+
+# Tier-2 KoSIT validation for Peppol BIS Billing 3.0 against kosit-peppol (:8083)
+cargo run -p e-invoice-cli -- validate \
+  --profile peppol-bis-3.0 \
+  --input fixtures/valid/01_standard_domestic_b2b.json \
+  --kosit-url http://127.0.0.1:8083
 
 # Compile with explicit KoSIT XML check and veraPDF PDF/A-3b check
 cargo run -p e-invoice-cli -- compile \

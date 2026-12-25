@@ -249,31 +249,49 @@ fn check_peppol_bis_30(invoice: &Invoice, sink: &mut DiagnosticSink) {
         );
     }
 
-    // PEPPOL-EN16931-R010: Buyer electronic address required
-    if invoice
-        .buyer
-        .electronic_address
-        .as_ref()
-        .is_none_or(|e| e.value.trim().is_empty())
-    {
-        sink.error(
-            "PEPPOL-EN16931-R010",
-            "/buyer/electronic_address",
-            "Buyer electronic address (BT-49) must be provided for Peppol BIS Billing 3.0.",
-        );
+    // PEPPOL-EN16931-R010 / CL008: Buyer electronic address required with Peppol EAS scheme
+    match invoice.buyer.electronic_address {
+        Some(ref eas) if !eas.value.trim().is_empty() => {
+            if !eas.scheme_id.is_peppol_eas() {
+                sink.error(
+                    "PEPPOL-EN16931-CL008",
+                    "/buyer/electronic_address/scheme_id",
+                    format!(
+                        "Buyer electronic address scheme `{}` (BT-49-1) is not in the Peppol EAS code list (e.g., `EM` is excluded from Peppol BIS Billing 3.0).",
+                        eas.scheme_id
+                    ),
+                );
+            }
+        }
+        _ => {
+            sink.error(
+                "PEPPOL-EN16931-R010",
+                "/buyer/electronic_address",
+                "Buyer electronic address (BT-49) must be provided for Peppol BIS Billing 3.0.",
+            );
+        }
     }
 
-    // PEPPOL-EN16931-R020: Seller electronic address required
-    if invoice
-        .seller
-        .electronic_address
-        .as_ref()
-        .is_none_or(|e| e.value.trim().is_empty())
-    {
-        sink.error(
-            "PEPPOL-EN16931-R020",
-            "/seller/electronic_address",
-            "Seller electronic address (BT-34) must be provided for Peppol BIS Billing 3.0.",
-        );
+    // PEPPOL-EN16931-R020 / CL008: Seller electronic address required with Peppol EAS scheme
+    match invoice.seller.electronic_address {
+        Some(ref eas) if !eas.value.trim().is_empty() => {
+            if !eas.scheme_id.is_peppol_eas() {
+                sink.error(
+                    "PEPPOL-EN16931-CL008",
+                    "/seller/electronic_address/scheme_id",
+                    format!(
+                        "Seller electronic address scheme `{}` (BT-34-1) is not in the Peppol EAS code list (e.g., `EM` is excluded from Peppol BIS Billing 3.0).",
+                        eas.scheme_id
+                    ),
+                );
+            }
+        }
+        _ => {
+            sink.error(
+                "PEPPOL-EN16931-R020",
+                "/seller/electronic_address",
+                "Seller electronic address (BT-34) must be provided for Peppol BIS Billing 3.0.",
+            );
+        }
     }
 }

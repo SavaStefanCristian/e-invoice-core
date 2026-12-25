@@ -3,7 +3,7 @@
 //!
 //! Enforces strict validation with zero silent VAT auto-resolution or mutation.
 
-use e_invoice_schema::{Invoice, ProfileOverlay, ProfileSpec, Rate, VatCategoryCode};
+use e_invoice_schema::{CountryCode, Invoice, ProfileOverlay, ProfileSpec, Rate, VatCategoryCode};
 
 use crate::DiagnosticSink;
 
@@ -20,7 +20,10 @@ pub(crate) fn check_vat_categories(
     let has_seller_vat = is_non_empty(invoice.seller.vat_id.as_deref());
     let has_seller_tax = is_non_empty(invoice.seller.tax_registration_id.as_deref());
     let has_buyer_vat = is_non_empty(invoice.buyer.vat_id.as_deref());
-    let require_bg23_rate_for_o = profile.overlay == ProfileOverlay::XRechnung30;
+    let is_german_domestic = invoice.seller.address.country_code == CountryCode::DE
+        && invoice.buyer.address.country_code == CountryCode::DE;
+    let require_bg23_rate_for_o = profile.overlay == ProfileOverlay::XRechnung30
+        || (profile.overlay == ProfileOverlay::PeppolBis30 && is_german_domestic);
 
     let mut has_category_o = false;
     let mut has_non_o_line = false;
@@ -93,15 +96,22 @@ pub(crate) fn check_vat_categories(
             has_non_o_breakdown = true;
         }
 
-        // BG-23 rate presence & value (BR-48, BR-DE-14, category-specific checks)
+        // BG-23 rate presence & value (BR-48, BR-DE-14 / DE-R-014, category-specific checks)
         if !cat.is_breakdown_rate_allowed(rate, require_bg23_rate_for_o) {
             if cat == VatCategoryCode::NotSubjectToVat && require_bg23_rate_for_o && rate.is_none()
             {
-                sink.error(
-                    "BR-DE-14",
-                    format!("{tb_ptr}/rate_percent"),
-                    "XRechnung requires VAT category rate (BT-119) on every VAT breakdown (BG-23), including `\"0.00\"` for Category `O`.",
-                );
+                let (rule_id, msg) = if profile.overlay == ProfileOverlay::PeppolBis30 {
+                    (
+                        "DE-R-014",
+                        "Peppol BIS Billing 3.0 requires VAT category rate (BT-119) on every VAT breakdown (BG-23) when both seller and buyer are located in Germany (e.g., `\"0.00\"` for Category `O`).",
+                    )
+                } else {
+                    (
+                        "BR-DE-14",
+                        "XRechnung requires VAT category rate (BT-119) on every VAT breakdown (BG-23), including `\"0.00\"` for Category `O`.",
+                    )
+                };
+                sink.error(rule_id, format!("{tb_ptr}/rate_percent"), msg);
             } else if rate.is_none() {
                 sink.error(
                     "BR-48",

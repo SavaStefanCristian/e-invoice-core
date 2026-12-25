@@ -149,13 +149,9 @@ FACTURX_ZIP="${DOWNLOAD_DIR}/facturx-${FACTURX_CONFIG_VERSION}.zip"
 fetch_and_verify "${FACTURX_CONFIG_URL}" "${FACTURX_CONFIG_SHA256}" "${FACTURX_ZIP}"
 extract_bundle "${FACTURX_ZIP}" "${CACHE_DIR}/facturx" "${FACTURX_CONFIG_SHA256}"
 
-# 4. Peppol BIS 3.0.21 (enabled once PEPPOL_CONFIG_SHA256 is pinned in versions.lock)
-if [[ -n "${PEPPOL_CONFIG_SHA256}" ]]; then
-    PEPPOL_ZIP="${DOWNLOAD_DIR}/peppol-${PEPPOL_CONFIG_VERSION}.zip"
-    fetch_and_verify "${PEPPOL_CONFIG_URL}" "${PEPPOL_CONFIG_SHA256}" "${PEPPOL_ZIP}"
-    extract_bundle "${PEPPOL_ZIP}" "${CACHE_DIR}/peppol" "${PEPPOL_CONFIG_SHA256}"
-else
-    echo "[skip] Peppol BIS 3.0.21 not yet pinned (set PEPPOL_CONFIG_SHA256 in compliance/versions.lock when ready)."
-fi
+# 4. Peppol BIS Billing 3.0.21 configuration
+PEPPOL_ZIP="${DOWNLOAD_DIR}/peppol-${PEPPOL_CONFIG_VERSION}.zip"
+fetch_and_verify "${PEPPOL_CONFIG_URL}" "${PEPPOL_CONFIG_SHA256}" "${PEPPOL_ZIP}"
+extract_bundle "${PEPPOL_ZIP}" "${CACHE_DIR}/peppol" "${PEPPOL_CONFIG_SHA256}"
 
 echo "[done] All pinned compliance assets are ready in compliance/cache/."

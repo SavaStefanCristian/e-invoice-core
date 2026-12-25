@@ -28,8 +28,8 @@
       "scheme_id": null
     },
     "electronic_address": {
-      "scheme_id": "EM",
-      "value": "billing@nordlicht-example.invalid"
+      "scheme_id": "9930",
+      "value": "DE999999999"
     },
     "address": {
       "line1": "Musterstrasse 1",
@@ -53,8 +53,8 @@
       "scheme_id": "0002"
     },
     "electronic_address": {
-      "scheme_id": "EM",
-      "value": "ap@atelier-example.invalid"
+      "scheme_id": "0002",
+      "value": "999999999"
     },
     "address": {
       "line1": "10 Rue de Beispiel",

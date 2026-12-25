@@ -67,7 +67,7 @@ Profiles decouple canonical invoice semantics from target syntax and regulatory 
 | `xrechnung-3.0.2-ubl` | UBL 2.1 | `urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0` | `urn:fdc:peppol.eu:2017:poacc:billing:01:1.0` | No | N/A | N/A | N/A | N/A |
 | `peppol-bis-3.0` | UBL 2.1 | `urn:cen.eu:en16931:2017#compliant#urn:fdc:peppol.eu:2017:poacc:billing:3.0` | `urn:fdc:peppol.eu:2017:poacc:billing:01:1.0` | No | N/A | N/A | N/A | N/A |
 
-- Each `ProfileSpec` exposes: `id`, `syntax`, `customization_id`, `default_profile_id`, `hybrid_config: Option<HybridPdfSpec>`, and `kosit_scenario_id`.
+- Each `ProfileSpec` exposes: `id`, `syntax`, `customization_id`, `default_profile_id`, `hybrid_config: Option<HybridPdfSpec>`, `kosit_scenario_id`, and optional `kosit_credit_note_scenario_id`.
 - Profiles are immutable once released; regulatory upgrades register a new `ProfileId` rather than silently altering existing IDs.
 
 ---
@@ -302,7 +302,7 @@ pub struct Diagnostic {
    - `S` (Standard): `rate_percent` MUST be `Some(r)` where `r > 0`; `exemption_reason` and `exemption_reason_code` MUST be `None` (`BR-S-05`, `BR-S-10`).
    - `Z` (Zero-rated): `rate_percent` MUST be `Some(0)`; `tax_amount == 0.00`.
    - `E`, `AE`, `K`, `G`: `rate_percent` MUST be `Some(0)`; `tax_amount == 0.00`; MUST provide `exemption_reason` OR `exemption_reason_code` (`BR-E-10`, `BR-AE-10`, `BR-IC-10`, `BR-G-10`).
-   - `O` (Not subject to VAT): `rate_percent` MUST be **`None`** on lines, allowances/charges, and `tax_breakdown` (`BR-48`, `BR-O-05`, `BR-O-06`, `BR-O-07`); `tax_amount == 0.00` (`BR-O-09`); MUST provide `exemption_reason` OR `exemption_reason_code` (`BR-O-10`); invoice may contain ONLY category `O` items when `O` is used (`BR-O-11`..`14`).
+   - `O` (Not subject to VAT): `rate_percent` MUST be **`None`** on lines and document allowances/charges (`BR-O-05`, `BR-O-06`, `BR-O-07`) and on `tax_breakdown` under base EN 16931 / Factur-X (`BR-48`); XRechnung (`BR-DE-14`) and German domestic Peppol BIS 3.0 (`DE-R-014`, when both seller and buyer are located in `DE`) require `tax_breakdown[*].rate_percent` (`BT-119`) to be `"0.00"` while line-level `rate_percent` stays `None`; `tax_amount == 0.00` (`BR-O-09`); MUST provide `exemption_reason` OR `exemption_reason_code` (`BR-O-10`); invoice may contain ONLY category `O` items when `O` is used (`BR-O-11`..`14`).
    - `AE` and `K`: Require both `seller.vat_id` and `buyer.vat_id` (`BR-AE-02`, `BR-IC-02`).
 4. **Profile Overlay Rules:**
    - **XRechnung 3.0.2 (`BR-DE-*`):**
@@ -313,7 +313,8 @@ pub struct Diagnostic {
      - Electronic addresses `BT-34` and `BT-49` mandatory with valid CEF EAS scheme.
    - **Peppol BIS 3.0 (`PEPPOL-EN16931-*`):**
      - `PEPPOL-EN16931-R003`: `buyer_reference` OR `purchase_order_reference` mandatory.
-     - `PEPPOL-EN16931-R010` / `R020`: `buyer.electronic_address` and `seller.electronic_address` mandatory with valid CEF EAS scheme.
+     - `PEPPOL-EN16931-R010` / `R020` / `CL008`: `buyer.electronic_address` and `seller.electronic_address` mandatory with a valid **Peppol EAS** scheme (excluding non-Peppol CEF codes such as `EM`).
+     - `DE-R-014`: When both seller and buyer are located in Germany (`DE`), `tax_breakdown[*].rate_percent` (`BT-119`) is mandatory (e.g., `"0.00"` for Category `O`).
 
 ---
 

@@ -352,23 +352,24 @@ fn document_rule_override(rule_id: &str) -> Option<&'static str> {
 
         // Payment instructions
         "BR-49" => Some("/payment/means_code"),
-        "BR-50" | "BR-61" | "BR-DE-19" => Some("/payment/credit_transfer/iban"),
+        "BR-50" | "BR-61" | "BR-DE-19" | "DE-R-019" => Some("/payment/credit_transfer/iban"),
 
-        // XRechnung 3.0.2 (BR-DE-*) missing-field & header overrides
-        "BR-DE-1" => Some("/payment"),
-        "BR-DE-2" => Some("/seller/contact"),
-        "BR-DE-3" => Some("/seller/address/city"),
-        "BR-DE-4" => Some("/seller/address/postal_code"),
-        "BR-DE-5" => Some("/seller/contact/name"),
-        "BR-DE-6" | "BR-DE-27" => Some("/seller/contact/phone"),
-        "BR-DE-7" | "BR-DE-28" => Some("/seller/contact/email"),
-        "BR-DE-8" => Some("/buyer/address/city"),
-        "BR-DE-9" => Some("/buyer/address/postal_code"),
-        "BR-DE-15" => Some("/buyer_reference"),
-        "BR-DE-16" => Some("/seller/vat_id"),
-        "BR-DE-18" => Some("/payment/terms_description"),
-        "BR-DE-23-a" => Some("/payment/credit_transfer"),
-        "BR-DE-26" => Some("/preceding_invoices"),
+        // XRechnung 3.0.2 (BR-DE-*) & Peppol BIS 3.0 German domestic (DE-R-*) overrides
+        "BR-DE-1" | "DE-R-001" => Some("/payment"),
+        "BR-DE-2" | "DE-R-002" => Some("/seller/contact"),
+        "BR-DE-3" | "DE-R-003" => Some("/seller/address/city"),
+        "BR-DE-4" | "DE-R-004" => Some("/seller/address/postal_code"),
+        "BR-DE-5" | "DE-R-005" => Some("/seller/contact/name"),
+        "BR-DE-6" | "BR-DE-27" | "DE-R-006" | "DE-R-027" => Some("/seller/contact/phone"),
+        "BR-DE-7" | "BR-DE-28" | "DE-R-007" | "DE-R-028" => Some("/seller/contact/email"),
+        "BR-DE-8" | "DE-R-008" => Some("/buyer/address/city"),
+        "BR-DE-9" | "DE-R-009" => Some("/buyer/address/postal_code"),
+        "BR-DE-15" | "DE-R-015" => Some("/buyer_reference"),
+        "BR-DE-16" | "DE-R-016" => Some("/seller/vat_id"),
+        "BR-DE-17" | "DE-R-017" => Some("/type_code"),
+        "BR-DE-18" | "DE-R-018" => Some("/payment/terms_description"),
+        "BR-DE-23-a" | "DE-R-023-1" => Some("/payment/credit_transfer"),
+        "BR-DE-26" | "DE-R-026" => Some("/preceding_invoices"),
 
         // Peppol BIS 3.0 (also embedded in XRechnung)
         "PEPPOL-EN16931-R003" => Some("/buyer_reference"),
@@ -415,10 +416,20 @@ fn apply_scoped_rule_override(rule_id: &str, base_pointer: &str) -> String {
         return format!("{ac_root}/tax_rate_percent");
     }
 
+    // Party electronic address scheme code (PEPPOL-EN16931-CL008 fires on cbc:EndpointID).
+    if rule_id == "PEPPOL-EN16931-CL008"
+        && matches!(
+            base_pointer,
+            "/seller/electronic_address" | "/buyer/electronic_address"
+        )
+    {
+        return format!("{base_pointer}/scheme_id");
+    }
+
     // VAT breakdown (BG-23) scoped rules (in CII, some rules fire on `CategoryCode` child).
     if let Some(tb_root) = normalize_indexed_container(base_pointer, "/tax_breakdown/") {
         match rule_id {
-            "BR-48" | "BR-DE-14" => return format!("{tb_root}/rate_percent"),
+            "BR-48" | "BR-DE-14" | "DE-R-014" => return format!("{tb_root}/rate_percent"),
             "BR-S-08" | "BR-Z-08" | "BR-E-08" | "BR-AE-08" | "BR-IC-08" | "BR-G-08" | "BR-O-08"
             | "BR-DEC-19" => {
                 return format!("{tb_root}/taxable_amount");
@@ -609,40 +620,66 @@ pub fn rule_hint(rule_id: &str) -> Option<&'static str> {
         "BR-O-11" | "BR-O-12" | "BR-O-13" | "BR-O-14" => {
             Some("Do not mix Category `O` with other VAT categories on the same invoice.")
         }
-        "BR-DE-1" => {
-            Some("Provide `payment` instructions (BG-16) with `means_code` (BT-81) for XRechnung.")
-        }
-        "BR-DE-2" => Some("Provide `seller.contact` (BG-6: name, phone, email) for XRechnung."),
-        "BR-DE-3" => Some("Provide `seller.address.city` (BT-37) for XRechnung."),
-        "BR-DE-4" => Some("Provide `seller.address.postal_code` (BT-38) for XRechnung."),
-        "BR-DE-5" => Some("Provide `seller.contact.name` (BT-41) for XRechnung."),
-        "BR-DE-6" => Some("Provide `seller.contact.phone` (BT-42) for XRechnung."),
-        "BR-DE-7" => Some("Provide `seller.contact.email` (BT-43) for XRechnung."),
-        "BR-DE-8" => Some("Provide `buyer.address.city` (BT-52) for XRechnung."),
-        "BR-DE-9" => Some("Provide `buyer.address.postal_code` (BT-53) for XRechnung."),
-        "BR-DE-14" => Some(
-            "Provide `tax_breakdown[*].rate_percent` (BT-119) on every VAT breakdown in XRechnung (e.g., `\"0.00\"` for Category `O`).",
+        "BR-DE-1" | "DE-R-001" => Some(
+            "Provide `payment` instructions (BG-16) with `means_code` (BT-81) for XRechnung / German domestic Peppol.",
         ),
-        "BR-DE-15" => Some("Provide `buyer_reference` (BT-10, e.g., Leitweg-ID) for XRechnung."),
-        "BR-DE-16" => {
+        "BR-DE-2" | "DE-R-002" => Some(
+            "Provide `seller.contact` (BG-6: name, phone, email) for XRechnung / German domestic Peppol.",
+        ),
+        "BR-DE-3" | "DE-R-003" => {
+            Some("Provide `seller.address.city` (BT-37) for XRechnung / German domestic Peppol.")
+        }
+        "BR-DE-4" | "DE-R-004" => Some(
+            "Provide `seller.address.postal_code` (BT-38) for XRechnung / German domestic Peppol.",
+        ),
+        "BR-DE-5" | "DE-R-005" => {
+            Some("Provide `seller.contact.name` (BT-41) for XRechnung / German domestic Peppol.")
+        }
+        "BR-DE-6" | "DE-R-006" => {
+            Some("Provide `seller.contact.phone` (BT-42) for XRechnung / German domestic Peppol.")
+        }
+        "BR-DE-7" | "DE-R-007" => {
+            Some("Provide `seller.contact.email` (BT-43) for XRechnung / German domestic Peppol.")
+        }
+        "BR-DE-8" | "DE-R-008" => {
+            Some("Provide `buyer.address.city` (BT-52) for XRechnung / German domestic Peppol.")
+        }
+        "BR-DE-9" | "DE-R-009" => Some(
+            "Provide `buyer.address.postal_code` (BT-53) for XRechnung / German domestic Peppol.",
+        ),
+        "BR-DE-14" | "DE-R-014" => Some(
+            "Provide `tax_breakdown[*].rate_percent` (BT-119) on every VAT breakdown in XRechnung and German domestic Peppol (e.g., `\"0.00\"` for Category `O`).",
+        ),
+        "BR-DE-15" | "DE-R-015" => Some(
+            "Provide `buyer_reference` (BT-10, e.g., Leitweg-ID) for XRechnung / German domestic Peppol.",
+        ),
+        "BR-DE-16" | "DE-R-016" => {
             Some("Provide `seller.vat_id` (BT-31) or `seller.tax_registration_id` (BT-32).")
         }
-        "BR-DE-18" => Some(
+        "BR-DE-17" | "DE-R-017" => Some(
+            "Use a supported UNTDID 1001 invoice/credit note `type_code` (BT-3) for German domestic invoices.",
+        ),
+        "BR-DE-18" | "DE-R-018" => Some(
             "Format `#SKONTO#` lines in `payment.terms_description` (BT-20) per XRechnung syntax.",
         ),
-        "BR-DE-19" => Some(
+        "BR-DE-19" | "DE-R-019" => Some(
             "Verify that `payment.credit_transfer.iban` (BT-84) is a valid IBAN for SEPA (code 58).",
         ),
-        "BR-DE-23-a" => Some(
+        "BR-DE-23-a" | "DE-R-023-1" => Some(
             "Provide `payment.credit_transfer` (BG-17) with `iban` for credit transfer means (30 or 58).",
         ),
-        "BR-DE-26" => {
+        "BR-DE-26" | "DE-R-026" => {
             Some("Include `preceding_invoices` (BG-3) on corrected invoices (`type_code = 384`).")
         }
-        "BR-DE-27" => Some("Include at least three digits in `seller.contact.phone` (BT-42)."),
-        "BR-DE-28" => {
+        "BR-DE-27" | "DE-R-027" => {
+            Some("Include at least three digits in `seller.contact.phone` (BT-42).")
+        }
+        "BR-DE-28" | "DE-R-028" => {
             Some("Provide a syntactically valid email address in `seller.contact.email` (BT-43).")
         }
+        "PEPPOL-EN16931-CL008" => Some(
+            "Use a valid Peppol EAS `scheme_id` (e.g., `9930`, `0204`, `0088`, `0002`, `9947`); `EM` is excluded from Peppol BIS 3.0.",
+        ),
         "PEPPOL-EN16931-R003" => Some(
             "Provide `buyer_reference` (BT-10) or `purchase_order_reference` (BT-13) for Peppol BIS 3.0.",
         ),
@@ -830,5 +867,60 @@ mod tests {
             NoopResolver.resolve("BR-CO-15", Some("/Invoice[1]")),
             ResolvedLocation::default()
         );
+    }
+
+    #[test]
+    fn resolves_peppol_cl008_and_german_peppol_de_r_rules_from_iso_schematron_xpaths() {
+        let mut map = SourceMap::new();
+        map.insert(
+            "/Invoice[1]/AccountingSupplierParty[1]/Party[1]/EndpointID[1]",
+            "/seller/electronic_address",
+        );
+        map.insert(
+            "/Invoice[1]/AccountingCustomerParty[1]/Party[1]/EndpointID[1]",
+            "/buyer/electronic_address",
+        );
+        map.insert("/Invoice[1]/TaxTotal[1]/TaxSubtotal[1]", "/tax_breakdown/0");
+
+        let seller_cl008 = map.resolve(
+            "PEPPOL-EN16931-CL008",
+            Some("/*:Invoice[namespace-uri()='urn:oasis:names:specification:ubl:schema:xsd:Invoice-2'][1]/*:AccountingSupplierParty[namespace-uri()='urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2'][1]/*:Party[namespace-uri()='urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2'][1]/*:EndpointID[namespace-uri()='urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2'][1]"),
+        );
+        assert_eq!(
+            seller_cl008.json_pointer.as_deref(),
+            Some("/seller/electronic_address/scheme_id")
+        );
+        assert!(seller_cl008.hint.is_some());
+
+        let buyer_cl008 = map.resolve(
+            "PEPPOL-EN16931-CL008",
+            Some("/*:Invoice[namespace-uri()='urn:oasis:names:specification:ubl:schema:xsd:Invoice-2'][1]/*:AccountingCustomerParty[namespace-uri()='urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2'][1]/*:Party[namespace-uri()='urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2'][1]/*:EndpointID[namespace-uri()='urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2'][1]"),
+        );
+        assert_eq!(
+            buyer_cl008.json_pointer.as_deref(),
+            Some("/buyer/electronic_address/scheme_id")
+        );
+        assert!(buyer_cl008.hint.is_some());
+
+        let de_r_014 = map.resolve(
+            "DE-R-014",
+            Some("/*:Invoice[namespace-uri()='urn:oasis:names:specification:ubl:schema:xsd:Invoice-2'][1]/*:TaxTotal[namespace-uri()='urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2'][1]/*:TaxSubtotal[namespace-uri()='urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2'][1]"),
+        );
+        assert_eq!(
+            de_r_014.json_pointer.as_deref(),
+            Some("/tax_breakdown/0/rate_percent")
+        );
+        assert!(de_r_014.hint.is_some());
+
+        let de_r_015 = map.resolve("DE-R-015", Some("/*:Invoice[1]"));
+        assert_eq!(de_r_015.json_pointer.as_deref(), Some("/buyer_reference"));
+        assert!(de_r_015.hint.is_some());
+
+        let de_r_002 = map.resolve(
+            "DE-R-002",
+            Some("/*:Invoice[1]/*:AccountingSupplierParty[1]"),
+        );
+        assert_eq!(de_r_002.json_pointer.as_deref(), Some("/seller/contact"));
+        assert!(de_r_002.hint.is_some());
     }
 }

@@ -469,6 +469,13 @@ impl ElectronicAddressScheme {
     pub const BE_CBE: Self = Self("0208");
     /// Romanian CIF (`9947`).
     pub const RO_CIF: Self = Self("9947");
+
+    /// Returns `true` if this EAS code belongs to the pinned OpenPeppol BIS Billing `3.0.21`
+    /// EAS subset (`PEPPOL-EN16931-CL008`, which excludes non-Peppol CEF codes such as `EM`).
+    #[must_use]
+    pub fn is_peppol_eas(self) -> bool {
+        tables::PEPPOL_EAS_SCHEMES.binary_search(&self.0).is_ok()
+    }
 }
 
 define_static_code! {
@@ -867,6 +874,7 @@ mod tests {
             tables::CEF_VATEX_EXEMPTION_CODES,
         );
         assert_strictly_sorted_unique("CEF_EAS_SCHEMES", tables::CEF_EAS_SCHEMES);
+        assert_strictly_sorted_unique("PEPPOL_EAS_SCHEMES", tables::PEPPOL_EAS_SCHEMES);
         assert_strictly_sorted_unique("UNECE_REC20_21_UNITS", tables::UNECE_REC20_21_UNITS);
     }
 
@@ -1021,6 +1029,26 @@ mod tests {
                 ElectronicAddressScheme::from_str(s.as_str()).expect("const eas"),
                 s
             );
+        }
+        assert!(!ElectronicAddressScheme::EM.is_peppol_eas());
+        for peppol_scheme in [
+            ElectronicAddressScheme::LEITWEG_ID,
+            ElectronicAddressScheme::GLN,
+            ElectronicAddressScheme::DE_VAT,
+            ElectronicAddressScheme::FR_SIREN,
+            ElectronicAddressScheme::BE_CBE,
+            ElectronicAddressScheme::RO_CIF,
+        ] {
+            assert!(
+                peppol_scheme.is_peppol_eas(),
+                "{peppol_scheme} must be a valid Peppol EAS code"
+            );
+        }
+        for &code in tables::PEPPOL_EAS_SCHEMES {
+            let parsed = ElectronicAddressScheme::from_str(code).unwrap_or_else(|e| {
+                panic!("Peppol EAS code `{code}` must be a valid CEF EAS code: {e}")
+            });
+            assert!(parsed.is_peppol_eas());
         }
         assert!(ElectronicAddressScheme::from_str("9999").is_err());
 

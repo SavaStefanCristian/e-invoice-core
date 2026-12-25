@@ -17,12 +17,10 @@ FACTURX_CONFIG_VERSION="1.09.2_8399f54"
 FACTURX_CONFIG_URL="https://codeload.github.com/LandrixSoftware/validator-configuration-zugferd/zip/8399f5459df34b2af9cae0d613870649b3f17a58"
 FACTURX_CONFIG_SHA256="505d889923a3c58ea1ea59d65da602c25656b918f55d6856b4bda45b107b56d3"
 
-# Optional Gate-3 pin: Peppol BIS Billing 3.0.21 (May 2026 release, commit f5d43f6)
-# To enable, compute and paste the real SHA-256 below, then run compose with --profile peppol:
-#   curl -fsSL https://codeload.github.com/itplr-kosit/validator-configuration-bis/zip/f5d43f6 | sha256sum
-PEPPOL_CONFIG_VERSION="3.0.21_f5d43f6"
-PEPPOL_CONFIG_URL="https://codeload.github.com/itplr-kosit/validator-configuration-bis/zip/f5d43f6"
-PEPPOL_CONFIG_SHA256=""
+# KoSIT Peppol BIS Billing 3.0.21 (May 2026 release, valid per 2026-08-17)
+PEPPOL_CONFIG_VERSION="3.0.21"
+PEPPOL_CONFIG_URL="https://github.com/itplr-kosit/validator-configuration-bis/releases/download/release-3.0.21/validation-configuration-bis-3.0.21.zip"
+PEPPOL_CONFIG_SHA256="399395de5f6240a76ccc5751e4ee9dd329e37f5f7cfe4ee5c93188294ce8cd68"
 
 # veraPDF REST PDF/A-3b oracle container image (pinned in compliance/docker-compose.yml)
 VERAPDF_REST_VERSION="1.30.4"
