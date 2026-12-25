@@ -267,8 +267,8 @@ const SPEC_PEPPOL_BIS_3_0: ProfileSpec = ProfileSpec {
     customization_id: "urn:cen.eu:en16931:2017#compliant#urn:fdc:peppol.eu:2017:poacc:billing:3.0",
     default_profile_id: Some("urn:fdc:peppol.eu:2017:poacc:billing:01:1.0"),
     hybrid_config: None,
-    kosit_scenario_id: "PEPPOL BIS Billing 3.0",
-    kosit_credit_note_scenario_id: None,
+    kosit_scenario_id: "Peppol Billing BIS 3 - UBL Invoice",
+    kosit_credit_note_scenario_id: Some("Peppol Billing BIS 3 - UBL CreditNote"),
 };
 
 const ALL_PROFILES: &[ProfileSpec] = &[
@@ -391,6 +391,14 @@ mod tests {
             "urn:cen.eu:en16931:2017#compliant#urn:fdc:peppol.eu:2017:poacc:billing:3.0"
         );
         assert!(!peppol.supports_hybrid_pdf());
+        assert_eq!(
+            peppol.kosit_scenario_for(DocumentTypeCode::CommercialInvoice),
+            "Peppol Billing BIS 3 - UBL Invoice"
+        );
+        assert_eq!(
+            peppol.kosit_scenario_for(DocumentTypeCode::CreditNote),
+            "Peppol Billing BIS 3 - UBL CreditNote"
+        );
     }
 
     #[test]

@@ -28,8 +28,8 @@
       "scheme_id": null
     },
     "electronic_address": {
-      "scheme_id": "EM",
-      "value": "billing@alpen-example.invalid"
+      "scheme_id": "0204",
+      "value": "991-12345-67"
     },
     "address": {
       "line1": "Bergweg 7",
@@ -50,8 +50,8 @@
     "vat_id": null,
     "legal_registration_id": null,
     "electronic_address": {
-      "scheme_id": "EM",
-      "value": "ap@helios-example.invalid"
+      "scheme_id": "0204",
+      "value": "04011000-12345-67"
     },
     "address": {
       "line1": "Beispielallee 42",

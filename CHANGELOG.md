@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Pinned Live Peppol BIS Billing 3.0.21 KoSIT Oracle (`kosit-peppol`, `:8083`):** Pinned official `itplr-kosit/validator-configuration-bis` `release-3.0.21` (`validation-configuration-bis-3.0.21.zip`, SHA-256 verified) in `compliance/versions.lock` and `compliance/fetch-assets.sh`, and enabled `kosit-peppol` by default in `compliance/docker-compose.yml` alongside `kosit-xrechnung` (`:8081`), `kosit-facturx` (`:8082`), and `verapdf` (`:8084`).
+- **Peppol EAS Subset & German Domestic `DE-R-*` Support (`e-invoice-schema`, `e-invoice-tier1`):** Added the pinned 82-code OpenPeppol BIS Billing `3.0.21` EAS subset (`ElectronicAddressScheme::is_peppol_eas`), enforced `PEPPOL-EN16931-CL008` and German domestic `DE-R-014` in `Tier1Validator` for `peppol-bis-3.0`, and mapped `PEPPOL-EN16931-CL008` and `DE-R-001`..`DE-R-028` rules with developer hints in `SourceMap`.
+- **Live Peppol Compliance & CLI Test Coverage (`compliance-tests`):** Added `kosit-peppol` (`:8083`) health checks, synthetic Peppol UBL Invoice/CreditNote smoke fixtures, full golden valid/negative `gate3_pipeline` coverage, and end-to-end `e-invoice` CLI tests (`validate` and `compile` with `--profile peppol-bis-3.0 --kosit-url`).
+
+### Changed
+- **`OracleEndpoints` Default Routing (`e-invoice-validator-client`):** `OracleEndpoints::local_defaults()` and `OracleEndpoints::from_env()` now default `kosit_peppol_url` to `Some("http://127.0.0.1:8083")` (preserving `OracleError::EndpointNotConfigured` when explicitly set to `None`).
+- **Synthetic Golden Fixtures (`fixtures/`):** Updated seller/buyer `electronic_address` entries in `fixtures/valid/01..06.json` and `fixtures/invalid/compliance/01..06.json` from `EM` to Peppol-valid numeric EAS codes (`9930`, `0204`, `0002`, `9947`) so all fixtures validate cleanly across EN 16931, Factur-X, XRechnung, and Peppol BIS 3.0.
+
+### Fixed
+- **Peppol KoSIT Scenario Names (`e-invoice-schema`):** Updated `ProfileId::PeppolBis30` (`ProfileSpec`) scenario IDs to match the official KoSIT `scenarios.xml` names (`"Peppol Billing BIS 3 - UBL Invoice"` and `"Peppol Billing BIS 3 - UBL CreditNote"`).
+
 ## [0.1.0] - 2026-12-23
 
 Initial open-source release completing Gates 1–5 of `e-invoice-core`.

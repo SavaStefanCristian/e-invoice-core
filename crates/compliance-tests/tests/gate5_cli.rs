@@ -1,5 +1,6 @@
 //! Docker-backed end-to-end compliance tests invoking the real `e-invoice` CLI binary
-//! against the local KoSIT Validator (`kosit-xrechnung`, `kosit-facturx`) and `veraPDF` REST oracles.
+//! against the local KoSIT Validator (`kosit-xrechnung`, `kosit-facturx`, `kosit-peppol`)
+//! and `veraPDF` REST oracles.
 //!
 //! Runs exclusively under `just test-compliance` / `just ci` (never under `just check`).
 
@@ -418,4 +419,168 @@ fn cli_compile_short_circuits_on_tier1_and_unreachable_oracles_exit_one() {
     ]);
     assert_eq!(pdf_dead.status.code(), Some(1));
     assert!(!out_pdf.exists());
+}
+
+#[test]
+fn cli_compile_and_validate_pass_live_kosit_peppol_and_resolve_json_pointers() {
+    let endpoints = OracleEndpoints::from_env();
+    let peppol_url = endpoints
+        .kosit_peppol_url
+        .as_deref()
+        .expect("default kosit_peppol_url should be configured");
+    let dir = TempDir::new("peppol-live");
+
+    // 1. Compile valid UBL Invoice against live kosit-peppol (:8083)
+    let valid_inv = fixture("valid/01_standard_domestic_b2b.json");
+    let peppol_xml = dir.path().join("out/peppol-invoice.xml");
+    let comp_inv = run_cli(&[
+        "compile",
+        "--profile",
+        "peppol-bis-3.0",
+        "--input",
+        &valid_inv,
+        "--out-xml",
+        &peppol_xml.to_string_lossy(),
+        "--kosit-url",
+        peppol_url,
+        "--format",
+        "json",
+    ]);
+    assert_eq!(
+        comp_inv.status.code(),
+        Some(0),
+        "peppol compile failed:\nstdout={}\nstderr={}",
+        String::from_utf8_lossy(&comp_inv.stdout),
+        String::from_utf8_lossy(&comp_inv.stderr)
+    );
+    let summary: Value = serde_json::from_slice(&comp_inv.stdout).expect("compile JSON summary");
+    assert_eq!(summary.get("valid").and_then(Value::as_bool), Some(true));
+    let reports = summary
+        .get("reports")
+        .and_then(Value::as_array)
+        .expect("reports array");
+    let tiers: Vec<&str> = reports
+        .iter()
+        .filter_map(|r| r.get("tier").and_then(Value::as_str))
+        .collect();
+    assert_eq!(tiers, vec!["tier1_rust", "tier2_kosit"]);
+    assert!(peppol_xml.exists());
+
+    // 2. Compile valid UBL CreditNote (381) against live kosit-peppol (:8083)
+    let valid_cn = fixture("valid/05_credit_note_381_preceding_ref.json");
+    let peppol_cn_xml = dir.path().join("out/peppol-credit-note.xml");
+    let comp_cn = run_cli(&[
+        "compile",
+        "--profile",
+        "peppol-bis-3.0",
+        "--input",
+        &valid_cn,
+        "--out-xml",
+        &peppol_cn_xml.to_string_lossy(),
+        "--kosit-url",
+        peppol_url,
+    ]);
+    assert_eq!(
+        comp_cn.status.code(),
+        Some(0),
+        "peppol credit note compile failed:\nstderr={}",
+        String::from_utf8_lossy(&comp_cn.stderr)
+    );
+    let cn_str = fs::read_to_string(&peppol_cn_xml).expect("read credit note XML");
+    assert!(cn_str.contains("<ubl:CreditNote "));
+
+    // 3. Validate valid invoice directly against live kosit-peppol (:8083)
+    let val_ok = run_cli(&[
+        "validate",
+        "--profile",
+        "peppol-bis-3.0",
+        "--input",
+        &valid_inv,
+        "--kosit-url",
+        peppol_url,
+        "--format",
+        "json",
+    ]);
+    assert_eq!(
+        val_ok.status.code(),
+        Some(0),
+        "peppol validate failed:\nstderr={}",
+        String::from_utf8_lossy(&val_ok.stderr)
+    );
+    let ok_report: ValidationReport = serde_json::from_slice(&val_ok.stdout).expect("parse report");
+    assert!(ok_report.is_valid());
+    assert_eq!(ok_report.tier, ValidationTier::Tier2Kosit);
+    assert_eq!(ok_report.warning_count(), 0);
+
+    // 4. Validate negative fixtures directly against live kosit-peppol (:8083) with JSON pointers
+    for (rel, expected_rule, expected_ptr) in [
+        (
+            "invalid/compliance/06_peppol_r010_missing_buyer_eas.json",
+            "PEPPOL-EN16931-R010",
+            "/buyer/electronic_address",
+        ),
+        (
+            "valid/04_not_subject_to_vat_o.json",
+            "DE-R-014",
+            "/tax_breakdown/0/rate_percent",
+        ),
+    ] {
+        let inv = fixture(rel);
+        let res = run_cli(&[
+            "validate",
+            "--profile",
+            "peppol-bis-3.0",
+            "--input",
+            &inv,
+            "--kosit-url",
+            peppol_url,
+            "--format",
+            "json",
+        ]);
+        assert_eq!(
+            res.status.code(),
+            Some(2),
+            "{rel}: stdout={}, stderr={}",
+            String::from_utf8_lossy(&res.stdout),
+            String::from_utf8_lossy(&res.stderr)
+        );
+        let report: ValidationReport = serde_json::from_slice(&res.stdout).expect("parse report");
+        assert!(!report.is_valid());
+        assert_eq!(report.tier, ValidationTier::Tier2Kosit);
+        let diag = report
+            .diagnostics
+            .iter()
+            .find(|d| d.rule_id == expected_rule)
+            .unwrap_or_else(|| {
+                panic!(
+                    "{rel}: expected {expected_rule}, got {:?}",
+                    report.diagnostics
+                )
+            });
+        assert_eq!(diag.severity, Severity::Error);
+        assert_eq!(diag.source, DiagnosticSource::Kosit);
+        assert_eq!(diag.json_pointer.as_deref(), Some(expected_ptr));
+        assert!(diag.xml_xpath.as_deref().is_some_and(|xp| !xp.is_empty()));
+        assert!(diag.hint.is_some());
+    }
+
+    // 5. Compile short-circuits on Tier-1 for Peppol R010 before contacting KoSIT
+    let dead_url = closed_loopback_url();
+    let bad_r010 = fixture("invalid/compliance/06_peppol_r010_missing_buyer_eas.json");
+    let no_write = dir.path().join("no-write/peppol.xml");
+    let comp_bad = run_cli(&[
+        "compile",
+        "--profile",
+        "peppol-bis-3.0",
+        "--input",
+        &bad_r010,
+        "--out-xml",
+        &no_write.to_string_lossy(),
+        "--kosit-url",
+        &dead_url,
+        "--format",
+        "json",
+    ]);
+    assert_eq!(comp_bad.status.code(), Some(2));
+    assert!(!no_write.exists());
 }

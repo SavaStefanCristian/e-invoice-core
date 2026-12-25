@@ -40,10 +40,9 @@ services:
     ports:
       - "127.0.0.1:8082:8080"
 
-  # Peppol BIS Billing 3.0.21 (start with: docker compose -f compliance/docker-compose.yml --profile peppol up -d)
+  # Peppol BIS Billing 3.0.21 (UBL Invoice + CreditNote; isolated daemon)
   kosit-peppol:
     <<: *kosit-service
-    profiles: ["peppol"]
     volumes:
       - ./cache/validator-standalone.jar:/opt/kosit/validator-standalone.jar:ro
       - ./cache/peppol:/config:ro

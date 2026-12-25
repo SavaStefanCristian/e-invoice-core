@@ -1,7 +1,7 @@
 //! Oracle endpoint configuration and profile-to-daemon routing.
 //!
 //! KoSIT daemons are isolated per ruleset bundle (`kosit-xrechnung` vs `kosit-facturx` vs
-//! optional `kosit-peppol`) to avoid scenario matcher collisions on `urn:cen.eu:en16931:2017`.
+//! `kosit-peppol`) to avoid scenario matcher collisions on `urn:cen.eu:en16931:2017`.
 
 use std::env;
 
@@ -15,7 +15,7 @@ pub const DEFAULT_KOSIT_XRECHNUNG_URL: &str = "http://127.0.0.1:8081";
 /// Default base URL for the local Factur-X 1.09.2 / ZUGFeRD 2.5.2 KoSIT daemon.
 pub const DEFAULT_KOSIT_FACTURX_URL: &str = "http://127.0.0.1:8082";
 
-/// Default base URL for the optional Peppol BIS Billing 3.0 KoSIT daemon.
+/// Default base URL for the local Peppol BIS Billing 3.0 KoSIT daemon.
 pub const DEFAULT_KOSIT_PEPPOL_URL: &str = "http://127.0.0.1:8083";
 
 /// Default base URL for the local `veraPDF` REST service.
@@ -27,7 +27,7 @@ pub const ENV_KOSIT_XRECHNUNG_URL: &str = "KOSIT_XRECHNUNG_URL";
 /// Environment variable overriding [`OracleEndpoints::kosit_facturx_url`].
 pub const ENV_KOSIT_FACTURX_URL: &str = "KOSIT_FACTURX_URL";
 
-/// Environment variable configuring optional [`OracleEndpoints::kosit_peppol_url`].
+/// Environment variable overriding [`OracleEndpoints::kosit_peppol_url`].
 pub const ENV_KOSIT_PEPPOL_URL: &str = "KOSIT_PEPPOL_URL";
 
 /// Environment variable overriding [`OracleEndpoints::verapdf_url`].
@@ -70,7 +70,8 @@ pub struct OracleEndpoints {
     /// Base URL for the Factur-X 1.09.2 / ZUGFeRD 2.5.2 KoSIT daemon.
     pub kosit_facturx_url: String,
 
-    /// Optional base URL for the Peppol BIS Billing 3.0 KoSIT daemon.
+    /// Base URL for the Peppol BIS Billing 3.0 KoSIT daemon (defaults to
+    /// `Some("http://127.0.0.1:8083")`; may be set to `None` to disable Peppol routing).
     pub kosit_peppol_url: Option<String>,
 
     /// Base URL for the `veraPDF` REST service.
@@ -84,15 +85,13 @@ impl Default for OracleEndpoints {
 }
 
 impl OracleEndpoints {
-    /// Returns the local Docker Compose default loopback endpoints.
-    ///
-    /// `kosit_peppol_url` defaults to `None` until the Peppol bundle is pinned and enabled.
+    /// Returns the local Docker Compose default loopback endpoints (`:8081`–`:8084`).
     #[must_use]
     pub fn local_defaults() -> Self {
         Self {
             kosit_xrechnung_url: DEFAULT_KOSIT_XRECHNUNG_URL.to_owned(),
             kosit_facturx_url: DEFAULT_KOSIT_FACTURX_URL.to_owned(),
-            kosit_peppol_url: None,
+            kosit_peppol_url: Some(DEFAULT_KOSIT_PEPPOL_URL.to_owned()),
             verapdf_url: DEFAULT_VERAPDF_URL.to_owned(),
         }
     }
@@ -224,19 +223,28 @@ mod tests {
             DEFAULT_KOSIT_FACTURX_URL
         );
 
+        assert_eq!(
+            endpoints
+                .kosit_url_for(ProfileId::PeppolBis30)
+                .expect("default peppol"),
+            DEFAULT_KOSIT_PEPPOL_URL
+        );
+
+        let custom_peppol = endpoints.clone().with_peppol_url("http://127.0.0.1:9083");
+        assert_eq!(
+            custom_peppol
+                .kosit_url_for(ProfileId::PeppolBis30)
+                .expect("custom peppol"),
+            "http://127.0.0.1:9083"
+        );
+
+        let mut without_peppol = endpoints;
+        without_peppol.kosit_peppol_url = None;
         assert!(matches!(
-            endpoints.kosit_url_for(ProfileId::PeppolBis30),
+            without_peppol.kosit_url_for(ProfileId::PeppolBis30),
             Err(OracleError::EndpointNotConfigured {
                 profile: ProfileId::PeppolBis30
             })
         ));
-
-        let with_peppol = endpoints.with_peppol_url(DEFAULT_KOSIT_PEPPOL_URL);
-        assert_eq!(
-            with_peppol
-                .kosit_url_for(ProfileId::PeppolBis30)
-                .expect("peppol"),
-            DEFAULT_KOSIT_PEPPOL_URL
-        );
     }
 }

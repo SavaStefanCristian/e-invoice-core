@@ -2,8 +2,8 @@ use std::str::FromStr;
 
 use compliance_tests::{OracleClient, read_canonical_fixture_raw};
 use e_invoice_schema::{
-    CompiledXml, DiagnosticSource, Invoice, Money, ProfileId, Rate, Severity, ValidationTier,
-    XmlCompiler, XmlSyntax,
+    CompiledXml, CountryCode, DiagnosticSource, ElectronicAddress, ElectronicAddressScheme,
+    Invoice, Money, ProfileId, Rate, Severity, ValidationTier, XmlCompiler, XmlSyntax,
 };
 use e_invoice_tier1::validate_invoice;
 use e_invoice_xml_cii::CiiCompiler;
@@ -76,6 +76,14 @@ fn assert_valid_end_to_end(
     assert_eq!(res.report.profile, profile);
     assert_eq!(res.report.tier, ValidationTier::Tier2Kosit);
     assert_eq!(res.report.error_count(), 0);
+    if profile == ProfileId::PeppolBis30 {
+        assert_eq!(
+            res.report.warning_count(),
+            0,
+            "{label}: unexpected Peppol KoSIT warnings: {:?}",
+            res.report.diagnostics
+        );
+    }
     assert_eq!(
         res.kosit_report.matched_scenario.as_deref(),
         Some(profile.spec().kosit_scenario_for(invoice.type_code)),
@@ -172,12 +180,13 @@ fn assert_invalid_end_to_end(
 fn valid_golden_fixtures_compile_to_cii_and_ubl_and_pass_tier1_and_kosit() {
     let oracle = OracleClient::from_env().expect("oracle client");
 
-    let all_five_profiles = [
+    let all_six_profiles = [
         ProfileId::En16931Cii,
         ProfileId::En16931Ubl,
         ProfileId::FacturX1092En16931,
         ProfileId::XRechnung302Cii,
         ProfileId::XRechnung302Ubl,
+        ProfileId::PeppolBis30,
     ];
 
     for fixture in [
@@ -188,33 +197,13 @@ fn valid_golden_fixtures_compile_to_cii_and_ubl_and_pass_tier1_and_kosit() {
         "valid/06_dual_currency_bt6_bt111.json",
     ] {
         let invoice = load_canonical_invoice(fixture);
-        for profile in all_five_profiles {
+        for profile in all_six_profiles {
             assert_valid_end_to_end(&oracle, fixture, &invoice, profile);
-        }
-
-        // Peppol BIS 3.0: Tier-1 + deterministic UBL compilation (+ live oracle if configured)
-        let peppol_tier1 = validate_invoice(&invoice, ProfileId::PeppolBis30);
-        assert!(
-            peppol_tier1.is_valid(),
-            "{fixture}: expected Peppol Tier-1 valid: {:?}",
-            peppol_tier1.diagnostics
-        );
-        let compiled_peppol = compile_for_profile(&invoice, ProfileId::PeppolBis30);
-        if oracle.endpoints().kosit_peppol_url.is_some() {
-            let res = oracle
-                .validate_xml_detailed(
-                    ProfileId::PeppolBis30,
-                    &compiled_peppol.xml_bytes,
-                    Some(&compiled_peppol.source_map),
-                )
-                .expect("live Peppol KoSIT call");
-            assert_eq!(res.http_status, 200);
-            assert!(res.report.is_valid());
         }
     }
 
-    // Fixture 04 (Category O with tax_breakdown[0].rate_percent = null):
-    // Passes EN 16931 (CII & UBL), Factur-X 1.09.2, and Peppol BIS 3.0 Tier-1/UBL.
+    // Fixture 04 (DE -> DE, Category O with tax_breakdown[0].rate_percent = null):
+    // Passes EN 16931 (CII & UBL) and Factur-X 1.09.2.
     let cat_o = load_canonical_invoice("valid/04_not_subject_to_vat_o.json");
     for profile in [
         ProfileId::En16931Cii,
@@ -228,11 +217,9 @@ fn valid_golden_fixtures_compile_to_cii_and_ubl_and_pass_tier1_and_kosit() {
             profile,
         );
     }
-    assert!(validate_invoice(&cat_o, ProfileId::PeppolBis30).is_valid());
-    let _ = compile_for_profile(&cat_o, ProfileId::PeppolBis30);
 
-    // Without silent tax injection, omitted BG-23 BT-119 triggers BR-DE-14 on XRechnung 3.0.2
-    // in BOTH Tier-1 and live KoSIT.
+    // Without silent tax injection, omitted BG-23 BT-119 on DE -> DE triggers BR-DE-14 on
+    // XRechnung 3.0.2 and DE-R-014 on Peppol BIS 3.0 in BOTH Tier-1 and live KoSIT.
     for profile in [ProfileId::XRechnung302Cii, ProfileId::XRechnung302Ubl] {
         assert_invalid_end_to_end(
             &oracle,
@@ -243,19 +230,43 @@ fn valid_golden_fixtures_compile_to_cii_and_ubl_and_pass_tier1_and_kosit() {
             "/tax_breakdown/0/rate_percent",
         );
     }
+    assert_invalid_end_to_end(
+        &oracle,
+        "valid/04_not_subject_to_vat_o.json (Peppol DE-R-014)",
+        &cat_o,
+        ProfileId::PeppolBis30,
+        "DE-R-014",
+        "/tax_breakdown/0/rate_percent",
+    );
 
-    // In-memory XRechnung Category O variant (`tax_breakdown[0].rate_percent = Some(0.00)` while
-    // keeping `lines[0].tax.rate_percent = None` per BR-O-05) passes BOTH Tier-1 and live KoSIT.
-    let mut cat_o_xr = cat_o;
-    cat_o_xr.tax_breakdown[0].rate_percent = Some(Rate::from_str("0.00").expect("0.00"));
-    for profile in [ProfileId::XRechnung302Cii, ProfileId::XRechnung302Ubl] {
+    // Passing Category O variant 1: DE -> DE with `tax_breakdown[0].rate_percent = Some(0.00)`
+    // (keeping `lines[0].tax.rate_percent = None` per BR-O-05) passes BOTH Tier-1 and live KoSIT
+    // across XRechnung 3.0.2 and Peppol BIS 3.0.
+    let mut cat_o_bt119 = cat_o.clone();
+    cat_o_bt119.tax_breakdown[0].rate_percent = Some(Rate::from_str("0.00").expect("0.00"));
+    for profile in [
+        ProfileId::XRechnung302Cii,
+        ProfileId::XRechnung302Ubl,
+        ProfileId::PeppolBis30,
+    ] {
         assert_valid_end_to_end(
             &oracle,
-            "valid/04_not_subject_to_vat_o.json (XRechnung BT-119=0.00)",
-            &cat_o_xr,
+            "valid/04_not_subject_to_vat_o.json (BT-119=0.00)",
+            &cat_o_bt119,
             profile,
         );
     }
+
+    // Passing Category O variant 2: cross-border DE -> FR with `tax_breakdown[0].rate_percent = None`
+    // passes BOTH Tier-1 and live kosit-peppol (DE-R-014 does not apply cross-border).
+    let mut cat_o_xborder = cat_o;
+    cat_o_xborder.buyer.address.country_code = CountryCode::FR;
+    assert_valid_end_to_end(
+        &oracle,
+        "valid/04_not_subject_to_vat_o.json (Peppol DE->FR cross-border)",
+        &cat_o_xborder,
+        ProfileId::PeppolBis30,
+    );
 }
 
 #[test]
@@ -271,6 +282,7 @@ fn negative_compliance_fixtures_fail_tier1_and_kosit_with_exact_rule_id_and_json
         ProfileId::FacturX1092En16931,
         ProfileId::XRechnung302Cii,
         ProfileId::XRechnung302Ubl,
+        ProfileId::PeppolBis30,
     ] {
         assert_invalid_end_to_end(
             &oracle,
@@ -291,6 +303,7 @@ fn negative_compliance_fixtures_fail_tier1_and_kosit_with_exact_rule_id_and_json
         ProfileId::FacturX1092En16931,
         ProfileId::XRechnung302Cii,
         ProfileId::XRechnung302Ubl,
+        ProfileId::PeppolBis30,
     ] {
         assert_invalid_end_to_end(
             &oracle,
@@ -308,6 +321,7 @@ fn negative_compliance_fixtures_fail_tier1_and_kosit_with_exact_rule_id_and_json
         ProfileId::En16931Cii,
         ProfileId::En16931Ubl,
         ProfileId::FacturX1092En16931,
+        ProfileId::PeppolBis30,
     ] {
         assert_invalid_end_to_end(
             &oracle,
@@ -348,23 +362,14 @@ fn negative_compliance_fixtures_fail_tier1_and_kosit_with_exact_rule_id_and_json
     }
 
     // 6. PEPPOL-EN16931-R010 -> /buyer/electronic_address
-    // Verified on Tier-1 PeppolBis30 + live KoSIT XRechnung (which embeds PEPPOL-EN16931-R010)
-    // + optional live kosit-peppol when KOSIT_PEPPOL_URL is set.
+    // Verified on Tier-1 + live KoSIT across XRechnung 3.0.2 and live kosit-peppol (:8083).
     let neg_r010 =
         load_canonical_invoice("invalid/compliance/06_peppol_r010_missing_buyer_eas.json");
-    let peppol_t1 = validate_invoice(&neg_r010, ProfileId::PeppolBis30);
-    assert!(!peppol_t1.is_valid());
-    let r010_t1 = peppol_t1
-        .diagnostics
-        .iter()
-        .find(|d| d.rule_id == "PEPPOL-EN16931-R010")
-        .expect("expected PEPPOL-EN16931-R010 in PeppolBis30 Tier-1");
-    assert_eq!(
-        r010_t1.json_pointer.as_deref(),
-        Some("/buyer/electronic_address")
-    );
-
-    for profile in [ProfileId::XRechnung302Cii, ProfileId::XRechnung302Ubl] {
+    for profile in [
+        ProfileId::XRechnung302Cii,
+        ProfileId::XRechnung302Ubl,
+        ProfileId::PeppolBis30,
+    ] {
         assert_invalid_end_to_end(
             &oracle,
             "06_peppol_r010",
@@ -375,15 +380,72 @@ fn negative_compliance_fixtures_fail_tier1_and_kosit_with_exact_rule_id_and_json
         );
     }
 
-    if oracle.endpoints().kosit_peppol_url.is_some() {
-        assert_invalid_end_to_end(
-            &oracle,
-            "06_peppol_r010 (live peppol daemon)",
-            &neg_r010,
-            ProfileId::PeppolBis30,
-            "PEPPOL-EN16931-R010",
-            "/buyer/electronic_address",
-        );
+    // 7. PEPPOL-EN16931-CL008 -> /seller/electronic_address/scheme_id & /buyer/electronic_address/scheme_id
+    let mut neg_cl008 = load_canonical_invoice("valid/01_standard_domestic_b2b.json");
+    neg_cl008.seller.electronic_address = Some(ElectronicAddress {
+        scheme_id: ElectronicAddressScheme::EM,
+        value: "billing@nordlicht-example.invalid".to_owned(),
+    });
+    assert_invalid_end_to_end(
+        &oracle,
+        "peppol_cl008_seller_em",
+        &neg_cl008,
+        ProfileId::PeppolBis30,
+        "PEPPOL-EN16931-CL008",
+        "/seller/electronic_address/scheme_id",
+    );
+
+    // 8. PEPPOL-EN16931-R003 -> /buyer_reference (missing both BT-10 and BT-13 on cross-border invoice)
+    let mut neg_r003 = load_canonical_invoice("valid/03_eu_reverse_charge_ae.json");
+    neg_r003.buyer_reference = None;
+    neg_r003.purchase_order_reference = None;
+    assert_invalid_end_to_end(
+        &oracle,
+        "peppol_r003_missing_refs",
+        &neg_r003,
+        ProfileId::PeppolBis30,
+        "PEPPOL-EN16931-R003",
+        "/buyer_reference",
+    );
+
+    // 9. German domestic DE-R-015 & DE-R-002 in live kosit-peppol resolve via SourceMap overrides
+    for (label, inv, expected_rule, expected_ptr) in [
+        (
+            "04_br_de_15 (Peppol DE-R-015)",
+            &neg_de15,
+            "DE-R-015",
+            "/buyer_reference",
+        ),
+        (
+            "05_br_de_2 (Peppol DE-R-002)",
+            &neg_de2,
+            "DE-R-002",
+            "/seller/contact",
+        ),
+    ] {
+        let compiled = compile_for_profile(inv, ProfileId::PeppolBis30);
+        let res = oracle
+            .validate_xml_detailed(
+                ProfileId::PeppolBis30,
+                &compiled.xml_bytes,
+                Some(&compiled.source_map),
+            )
+            .unwrap_or_else(|err| panic!("{label}: KoSIT call failed: {err}"));
+        assert_eq!(res.http_status, 406, "{label}: expected HTTP 406");
+        let diag = res
+            .report
+            .diagnostics
+            .iter()
+            .find(|d| d.rule_id == expected_rule)
+            .unwrap_or_else(|| {
+                panic!(
+                    "{label}: expected {expected_rule}, got {:?}",
+                    res.report.diagnostics
+                )
+            });
+        assert_eq!(diag.json_pointer.as_deref(), Some(expected_ptr));
+        assert!(diag.xml_xpath.as_deref().is_some_and(|xp| !xp.is_empty()));
+        assert!(diag.hint.is_some());
     }
 }
 
@@ -406,6 +468,7 @@ fn multi_line_scoped_source_map_resolves_second_line_index_against_live_kosit() 
         ProfileId::En16931Cii,
         ProfileId::En16931Ubl,
         ProfileId::FacturX1092En16931,
+        ProfileId::PeppolBis30,
     ] {
         assert_invalid_end_to_end(
             &oracle,

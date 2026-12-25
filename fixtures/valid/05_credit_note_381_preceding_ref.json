@@ -33,8 +33,8 @@
       "scheme_id": null
     },
     "electronic_address": {
-      "scheme_id": "EM",
-      "value": "billing@nordlicht-example.invalid"
+      "scheme_id": "9930",
+      "value": "DE999999999"
     },
     "address": {
       "line1": "Musterstrasse 1",
@@ -55,8 +55,8 @@
     "vat_id": "DE888888888",
     "legal_registration_id": null,
     "electronic_address": {
-      "scheme_id": "EM",
-      "value": "ap@helios-example.invalid"
+      "scheme_id": "9930",
+      "value": "DE888888888"
     },
     "address": {
       "line1": "Beispielallee 42",

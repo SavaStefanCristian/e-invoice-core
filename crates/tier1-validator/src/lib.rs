@@ -132,9 +132,9 @@ mod tests {
     use std::str::FromStr;
 
     use e_invoice_schema::{
-        AllowanceChargeReasonCode, DocumentAllowanceCharge, DocumentTypeCode, Invoice,
-        LineAllowanceCharge, Money, ProfileId, Quantity, Rate, Severity, UnitCode, UnitPrice,
-        ValidationTier, VatCategoryCode,
+        AllowanceChargeReasonCode, CountryCode, DocumentAllowanceCharge, DocumentTypeCode,
+        ElectronicAddress, ElectronicAddressScheme, Invoice, LineAllowanceCharge, Money, ProfileId,
+        Quantity, Rate, Severity, UnitCode, UnitPrice, ValidationTier, VatCategoryCode,
     };
 
     use super::{CRATE_VERSION, Tier1Validator, validate_invoice};
@@ -157,7 +157,7 @@ mod tests {
     }
 
     #[test]
-    fn all_six_valid_golden_fixtures_pass_en16931_facturx_and_peppol() {
+    fn all_six_valid_golden_fixtures_pass_en16931_and_facturx() {
         let fixtures = [
             "valid/01_standard_domestic_b2b.json",
             "valid/02_multi_rate_allowances_charges.json",
@@ -173,7 +173,6 @@ mod tests {
                 ProfileId::En16931Cii,
                 ProfileId::En16931Ubl,
                 ProfileId::FacturX1092En16931,
-                ProfileId::PeppolBis30,
             ] {
                 let report = validate_invoice(&invoice, profile);
                 assert!(
@@ -185,6 +184,100 @@ mod tests {
                 assert_eq!(report.profile, profile);
             }
         }
+    }
+
+    #[test]
+    fn peppol_passes_valid_fixtures_enforces_cl008_and_german_domestic_de_r_014() {
+        for fixture in [
+            "valid/01_standard_domestic_b2b.json",
+            "valid/02_multi_rate_allowances_charges.json",
+            "valid/03_eu_reverse_charge_ae.json",
+            "valid/05_credit_note_381_preceding_ref.json",
+            "valid/06_dual_currency_bt6_bt111.json",
+        ] {
+            let invoice = load_fixture(fixture);
+            let report = validate_invoice(&invoice, ProfileId::PeppolBis30);
+            assert!(
+                report.is_valid(),
+                "{fixture} should pass Tier-1 for PeppolBis30, diagnostics: {:?}",
+                report.diagnostics
+            );
+            assert_eq!(report.tier, ValidationTier::Tier1Rust);
+            assert_eq!(report.profile, ProfileId::PeppolBis30);
+        }
+
+        // EM electronic address scheme fails PEPPOL-EN16931-CL008 on PeppolBis30
+        // while remaining valid on EN 16931, Factur-X, and XRechnung.
+        let mut with_em = load_fixture("valid/01_standard_domestic_b2b.json");
+        with_em.seller.electronic_address = Some(ElectronicAddress {
+            scheme_id: ElectronicAddressScheme::EM,
+            value: "billing@nordlicht-example.invalid".to_owned(),
+        });
+        with_em.buyer.electronic_address = Some(ElectronicAddress {
+            scheme_id: ElectronicAddressScheme::EM,
+            value: "ap@helios-example.invalid".to_owned(),
+        });
+        let peppol_em = validate_invoice(&with_em, ProfileId::PeppolBis30);
+        assert!(!peppol_em.is_valid());
+        assert!(peppol_em.diagnostics.iter().any(|d| {
+            d.rule_id == "PEPPOL-EN16931-CL008"
+                && d.json_pointer.as_deref() == Some("/seller/electronic_address/scheme_id")
+                && d.hint.is_some()
+        }));
+        assert!(peppol_em.diagnostics.iter().any(|d| {
+            d.rule_id == "PEPPOL-EN16931-CL008"
+                && d.json_pointer.as_deref() == Some("/buyer/electronic_address/scheme_id")
+                && d.hint.is_some()
+        }));
+        for non_peppol in [
+            ProfileId::En16931Cii,
+            ProfileId::En16931Ubl,
+            ProfileId::FacturX1092En16931,
+            ProfileId::XRechnung302Cii,
+            ProfileId::XRechnung302Ubl,
+        ] {
+            let rep = validate_invoice(&with_em, non_peppol);
+            assert!(
+                rep.is_valid(),
+                "EM scheme must remain valid on {non_peppol}: {:?}",
+                rep.diagnostics
+            );
+        }
+
+        // Fixture 04 (DE -> DE, Category O, tax_breakdown[0].rate_percent = None) triggers DE-R-014
+        let cat_o = load_fixture("valid/04_not_subject_to_vat_o.json");
+        let rep_de = validate_invoice(&cat_o, ProfileId::PeppolBis30);
+        assert!(!rep_de.is_valid());
+        let de_r_014 = rep_de
+            .diagnostics
+            .iter()
+            .find(|d| d.rule_id == "DE-R-014")
+            .unwrap_or_else(|| panic!("expected DE-R-014, got: {:?}", rep_de.diagnostics));
+        assert_eq!(
+            de_r_014.json_pointer.as_deref(),
+            Some("/tax_breakdown/0/rate_percent")
+        );
+        assert!(de_r_014.hint.is_some());
+
+        // Passing variant 1: DE -> DE Category O with BG-23 rate_percent = 0.00 (line rate stays None)
+        let mut cat_o_bt119 = cat_o.clone();
+        cat_o_bt119.tax_breakdown[0].rate_percent = Some(Rate::from_str("0.00").expect("0.00"));
+        let rep_bt119 = validate_invoice(&cat_o_bt119, ProfileId::PeppolBis30);
+        assert!(
+            rep_bt119.is_valid(),
+            "Peppol DE->DE Category O with BT-119=0.00 should pass: {:?}",
+            rep_bt119.diagnostics
+        );
+
+        // Passing variant 2: cross-border DE -> FR Category O with BG-23 rate_percent = None
+        let mut cat_o_xborder = cat_o;
+        cat_o_xborder.buyer.address.country_code = CountryCode::FR;
+        let rep_xborder = validate_invoice(&cat_o_xborder, ProfileId::PeppolBis30);
+        assert!(
+            rep_xborder.is_valid(),
+            "Peppol cross-border DE->FR Category O with BT-119=null should pass: {:?}",
+            rep_xborder.diagnostics
+        );
     }
 
     #[test]

@@ -31,8 +31,8 @@
       "scheme_id": null
     },
     "electronic_address": {
-      "scheme_id": "EM",
-      "value": "billing@nordlicht-example.invalid"
+      "scheme_id": "9930",
+      "value": "DE999999999"
     },
     "address": {
       "line1": "Musterstrasse 1",

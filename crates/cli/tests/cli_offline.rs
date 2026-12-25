@@ -184,12 +184,7 @@ fn validate_valid_golden_fixtures_matrix_and_xrechnung_category_o() -> TestResul
     for rel in all_six {
         let path = fixture(rel);
         let path_str = path.to_string_lossy();
-        for profile in [
-            "en16931-cii",
-            "en16931-ubl",
-            "facturx-1.09.2-en16931",
-            "peppol-bis-3.0",
-        ] {
+        for profile in ["en16931-cii", "en16931-ubl", "facturx-1.09.2-en16931"] {
             let out = run_cli(&["validate", "--profile", profile, "--input", &path_str])?;
             assert_eq!(
                 exit_code(&out),
@@ -205,7 +200,8 @@ fn validate_valid_golden_fixtures_matrix_and_xrechnung_category_o() -> TestResul
         }
     }
 
-    // XRechnung passes 01..03, 05..06 and flags BR-DE-14 on fixture 04 (Category O without BT-119).
+    // XRechnung and Peppol BIS 3.0 pass 01..03, 05..06 and flag BR-DE-14 / DE-R-014 on fixture 04
+    // (DE -> DE Category O without BT-119).
     for rel in [
         "valid/01_standard_domestic_b2b.json",
         "valid/02_multi_rate_allowances_charges.json",
@@ -215,7 +211,11 @@ fn validate_valid_golden_fixtures_matrix_and_xrechnung_category_o() -> TestResul
     ] {
         let path = fixture(rel);
         let path_str = path.to_string_lossy();
-        for profile in ["xrechnung-3.0.2-cii", "xrechnung-3.0.2-ubl"] {
+        for profile in [
+            "xrechnung-3.0.2-cii",
+            "xrechnung-3.0.2-ubl",
+            "peppol-bis-3.0",
+        ] {
             let out = run_cli(&[
                 "validate",
                 "--profile",
@@ -226,7 +226,13 @@ fn validate_valid_golden_fixtures_matrix_and_xrechnung_category_o() -> TestResul
                 "--format",
                 "text",
             ])?;
-            assert_eq!(exit_code(&out), Some(0), "{rel} / {profile}");
+            assert_eq!(
+                exit_code(&out),
+                Some(0),
+                "{rel} / {profile}: stdout={}, stderr={}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
             let text = String::from_utf8_lossy(&out.stdout);
             assert!(text.starts_with("VALID |"));
             assert!(text.contains(profile));
@@ -235,13 +241,17 @@ fn validate_valid_golden_fixtures_matrix_and_xrechnung_category_o() -> TestResul
 
     let cat_o = fixture("valid/04_not_subject_to_vat_o.json");
     let cat_o_str = cat_o.to_string_lossy();
-    for profile in ["xrechnung-3.0.2-cii", "xrechnung-3.0.2-ubl"] {
+    for (profile, expected_rule) in [
+        ("xrechnung-3.0.2-cii", "BR-DE-14"),
+        ("xrechnung-3.0.2-ubl", "BR-DE-14"),
+        ("peppol-bis-3.0", "DE-R-014"),
+    ] {
         let out = run_cli(&["validate", "--profile", profile, "--input", &cat_o_str])?;
         assert_eq!(exit_code(&out), Some(2), "cat_o / {profile}");
         let report: ValidationReport = serde_json::from_slice(&out.stdout)?;
         assert!(!report.is_valid());
         assert!(report.diagnostics.iter().any(|d| {
-            d.rule_id == "BR-DE-14"
+            d.rule_id == expected_rule
                 && d.json_pointer.as_deref() == Some("/tax_breakdown/0/rate_percent")
         }));
     }

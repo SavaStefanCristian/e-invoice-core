@@ -5,7 +5,11 @@ use e_invoice_schema::ProfileId;
 fn compliance_oracle_endpoints_are_healthy() {
     let oracle = OracleClient::from_env().expect("oracle client should construct");
 
-    for profile in [ProfileId::XRechnung302Ubl, ProfileId::FacturX1092En16931] {
+    for profile in [
+        ProfileId::XRechnung302Ubl,
+        ProfileId::FacturX1092En16931,
+        ProfileId::PeppolBis30,
+    ] {
         let kosit = oracle
             .kosit_for(profile)
             .expect("KoSIT endpoint should be configured");
