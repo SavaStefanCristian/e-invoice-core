@@ -309,6 +309,23 @@ impl ProfileRegistry {
         let id = ProfileId::from_str(raw_id)?;
         Ok(Self::get(id))
     }
+
+    /// Detects the registered [`ProfileId`] matching a given [`XmlSyntax`] and raw EN 16931
+    /// `BT-24` customization identifier URN.
+    ///
+    /// For standalone CII XML carrying `"urn:cen.eu:en16931:2017"` (shared by both
+    /// [`ProfileId::En16931Cii`] and [`ProfileId::FacturX1092En16931`]), this returns
+    /// `Some(ProfileId::En16931Cii)`. Returns `None` for unrecognized CIUS or extension URNs.
+    #[must_use]
+    pub fn detect_for_syntax(syntax: XmlSyntax, customization_id: &str) -> Option<ProfileId> {
+        let trimmed = customization_id.trim();
+        for spec in ALL_PROFILES {
+            if spec.syntax == syntax && spec.customization_id == trimmed {
+                return Some(spec.id);
+            }
+        }
+        None
+    }
 }
 
 #[cfg(test)]
@@ -409,6 +426,55 @@ mod tests {
             SchemaError::UnknownProfile {
                 profile_id: "xrechnung-2.3-cii".to_owned(),
             }
+        );
+    }
+
+    #[test]
+    fn detect_for_syntax_maps_all_registered_urns_and_returns_none_for_unknown() {
+        assert_eq!(
+            ProfileRegistry::detect_for_syntax(XmlSyntax::CiiD16b, "urn:cen.eu:en16931:2017"),
+            Some(ProfileId::En16931Cii)
+        );
+        assert_eq!(
+            ProfileRegistry::detect_for_syntax(
+                XmlSyntax::CiiD16b,
+                "urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0"
+            ),
+            Some(ProfileId::XRechnung302Cii)
+        );
+        assert_eq!(
+            ProfileRegistry::detect_for_syntax(XmlSyntax::Ubl21, "urn:cen.eu:en16931:2017"),
+            Some(ProfileId::En16931Ubl)
+        );
+        assert_eq!(
+            ProfileRegistry::detect_for_syntax(
+                XmlSyntax::Ubl21,
+                "urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0"
+            ),
+            Some(ProfileId::XRechnung302Ubl)
+        );
+        assert_eq!(
+            ProfileRegistry::detect_for_syntax(
+                XmlSyntax::Ubl21,
+                "urn:cen.eu:en16931:2017#compliant#urn:fdc:peppol.eu:2017:poacc:billing:3.0"
+            ),
+            Some(ProfileId::PeppolBis30)
+        );
+        // Peppol URN on CII syntax does not match any registered CII profile.
+        assert_eq!(
+            ProfileRegistry::detect_for_syntax(
+                XmlSyntax::CiiD16b,
+                "urn:cen.eu:en16931:2017#compliant#urn:fdc:peppol.eu:2017:poacc:billing:3.0"
+            ),
+            None
+        );
+        // Unrecognized CIUS / extension profile returns None.
+        assert_eq!(
+            ProfileRegistry::detect_for_syntax(
+                XmlSyntax::CiiD16b,
+                "urn:cen.eu:en16931:2017#conformant#urn:factur-x.eu:1p0:extended"
+            ),
+            None
         );
     }
 }

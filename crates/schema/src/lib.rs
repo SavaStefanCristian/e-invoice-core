@@ -13,6 +13,7 @@ pub mod diagnostic;
 pub mod error;
 pub mod invoice;
 pub mod json_schema;
+pub mod parse;
 pub mod profile;
 pub mod source_map;
 pub mod xml;
@@ -32,6 +33,11 @@ pub use invoice::{
     SchemaVersion, Seller, StandardItemIdentifier, TaxBreakdown,
 };
 pub use json_schema::{invoice_json_schema, invoice_json_schema_pretty, invoice_json_schema_value};
+pub use parse::{
+    DEFAULT_MAX_INVOICE_LINES, DEFAULT_MAX_TEXT_NODE_BYTES, DEFAULT_MAX_XML_BYTES,
+    DEFAULT_MAX_XML_DEPTH, DEFAULT_MAX_XML_EVENTS, DetectedProfile, ParseError, ParseLimitKind,
+    ParseLimits, ParseWarning, ParseWarningKind, ParsedInvoice, XmlParser,
+};
 pub use profile::{
     HybridPdfSpec, ProfileId, ProfileOverlay, ProfileRegistry, ProfileSpec, XmlSyntax,
 };
