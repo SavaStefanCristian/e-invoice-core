@@ -1,5 +1,5 @@
-//! Deterministic OASIS UBL 2.1 `Invoice` and `CreditNote` XML compiler with synchronized
-//! `XML XPath -> RFC 6901 JSON Pointer` source maps.
+//! Deterministic OASIS UBL 2.1 `Invoice` and `CreditNote` XML compiler (with synchronized
+//! `XML XPath -> RFC 6901 JSON Pointer` source maps) and hardened namespace-aware inbound parser.
 //!
 //! Targets EN 16931 (`en16931-ubl`), XRechnung 3.0.2 UBL (`xrechnung-3.0.2-ubl`),
 //! and OpenPeppol BIS Billing 3.0 (`peppol-bis-3.0`).
@@ -7,9 +7,12 @@
 #![deny(missing_docs)]
 
 mod emit;
+mod parse;
 mod writer;
 
 use e_invoice_schema::{CompileError, CompiledXml, Invoice, ProfileSpec, XmlCompiler};
+
+pub use parse::{UblParser, parse_ubl, parse_ubl_with_limits};
 
 /// Crate version constant matching `Cargo.toml`.
 pub const CRATE_VERSION: &str = env!("CARGO_PKG_VERSION");
