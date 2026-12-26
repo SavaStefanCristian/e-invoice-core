@@ -28,7 +28,7 @@
 - **No Network Transport / Clearance:** No Peppol AS4 Access Point, France PDP, Romania e-Factura, or Italy SdI transmission.
 - **No Non-EN 16931 National Tax Schemas:** Poland KSeF (`FA(2)`/`FA(3)`) is excluded from v1.
 - **No Silent VAT Auto-Resolution:** The compiler never guesses or mutates VAT categories, exemption codes, or legal exemption text from seller/buyer VAT IDs.
-- **No Inbound E-Invoice Parsing in v1.0:** Reverse XML/PDF-to-JSON ingestion is deferred to v1.1.
+- **No Inbound E-Invoice Parsing in v1.0:** Reverse XML/PDF-to-JSON ingestion is deferred to v1.1 (see [`docs/specs/inbound-parsing.md`](docs/specs/inbound-parsing.md) for the v1.1 inbound parsing design specification).
 
 ---
 

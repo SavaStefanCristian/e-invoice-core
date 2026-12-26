@@ -10,7 +10,7 @@ Open-source, pure-Rust EU e-invoice compiler and PDF/A-3b generator (EN 16931 / 
 ## Workspace Layout
 - `crates/schema/` — Canonical EN 16931 JSON schema, `rust_decimal` money types, versioned profile registry.
 - `crates/tier1-validator/` — Pure Rust preflight validator (structure, cardinalities, EN 16931 arithmetic).
-- `crates/xml-cii/` & `crates/xml-ubl/` — Deterministic XML emitters + XPath-to-JSON-Pointer source maps.
+- `crates/xml-cii/` & `crates/xml-ubl/` — Deterministic XML emitters, hardened namespace-aware inbound parsers, and XPath-to-JSON-Pointer source maps.
 - `crates/pdf-renderer/` — Sandboxed `PdfRenderer` trait (Typst + PDF/A-3b attachment & XMP merger).
 - `crates/validator-client/` — HTTP/CLI client for local KoSIT Validator & `veraPDF` oracle + SVRL normalizer.
 - `crates/compliance-tests/` — Integration test suite executed against the local Docker compliance oracle.
@@ -34,6 +34,7 @@ Open-source, pure-Rust EU e-invoice compiler and PDF/A-3b generator (EN 16931 / 
 - **Exact Money Math:** Use `rust_decimal::Decimal` with explicit rounding for all monetary, quantity, and VAT calculations. Never use `f32` or `f64` for financial data.
 - **No Silent Tax Inference:** Never auto-resolve VAT categories, exemption codes, or legal exemption text from VAT IDs. Require explicit input fields and reject invalid combinations clearly.
 - **Deterministic Source Maps:** Every XML emitter change must keep the `XML XPath <-> Canonical JSON Pointer` map synchronized so KoSIT errors resolve back to developer JSON paths.
+- **Hardened Inbound Parsing:** Match inbound XML strictly by `(namespace_uri, local_name)` via `quick_xml::NsReader`, enforce `ParseLimits`, reject `<!DOCTYPE`/`<!ENTITY` and non-UTF-8 encodings, emit structured `ParseWarning` entries for unmapped optional elements, and reject malformed fields or duplicate financial singletons with typed `ParseError`.
 - **Sandboxed Rendering:** Isolate all `typst` crate calls inside `crates/pdf-renderer` with pinned fonts, timeouts, zero filesystem access, and disabled `@preview` network downloads.
 - **XMP Merge Safety:** Merge Factur-X/ZUGFeRD `<rdf:li>` entries into Typst's existing `pdfaExtension:schemas` `rdf:Bag`. Never append a duplicate `pdfaExtension:schemas` block.
 - **No `veraPDF` on Synchronous Compile:** Restrict `veraPDF` to `crates/compliance-tests/`, CI, template verification, and explicit strict/audit flags.

@@ -7,9 +7,12 @@
 #![deny(missing_docs)]
 
 mod emit;
+mod parse;
 mod writer;
 
 use e_invoice_schema::{CompileError, CompiledXml, Invoice, ProfileSpec, XmlCompiler};
+
+pub use parse::{CiiParser, parse_cii, parse_cii_with_limits};
 
 /// Crate version constant matching `Cargo.toml`.
 pub const CRATE_VERSION: &str = env!("CARGO_PKG_VERSION");
