@@ -170,6 +170,7 @@ pub fn parse_ubl_with_limits(xml_bytes: &[u8], limits: &ParseLimits) -> Result<P
 - Auto-detects root `(NS_UBL_INVOICE, "Invoice")` (`cbc:InvoiceTypeCode`, `cac:InvoiceLine`, `cbc:InvoicedQuantity`, root `cbc:DueDate`) vs. `(NS_UBL_CREDIT_NOTE, "CreditNote")` (`cbc:CreditNoteTypeCode`, `cac:CreditNoteLine`, `cbc:CreditedQuantity`, `cac:PaymentMeans/cbc:PaymentDueDate`).
 - Splits UBL `cbc:Note` `#CODE#text` prefixes back into `InvoiceNote { subject_code, text }` when matching UNCL 4451 `#XXX#` syntax.
 - Maps `cac:PartyTaxScheme` (`cac:TaxScheme/cbc:ID == "VAT"` -> `vat_id`; non-VAT -> Seller `tax_registration_id`) and dual-currency `cac:TaxTotal` elements via `@currencyID`.
+- Requires a valid `CurrencyCode` `@currencyID` on every UBL monetary amount element (`LegalMonetaryTotal/*`, `TaxSubtotal/*`, `AllowanceCharge/*`, `LineExtensionAmount`, `PriceAmount`) and verifies `@currencyID == BT-5` (with `BT-111` `TaxTotal/cbc:TaxAmount` matched against `BT-6`).
 
 ### 7.2 PR 3 — Bounded Hybrid PDF Extraction (`crates/pdf-renderer`)
 
