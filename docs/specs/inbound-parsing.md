@@ -1,6 +1,6 @@
-# Technical Specification — Inbound E-Invoice Parsing (`v1.1` Milestone)
+# Technical Specification — Inbound E-Invoice Parsing
 
-**Status:** Design specification for the 3-PR inbound parsing milestone  
+**Status:** Implemented across all 3 PRs on `main` (unreleased)  
 **Baseline:** Extends [`SPEC.md`](../../SPEC.md) (`v1.0` outbound baseline) without modifying canonical `Invoice` (`v1.0`) JSON semantics  
 **License:** Apache-2.0
 
@@ -175,12 +175,36 @@ pub fn parse_ubl_with_limits(xml_bytes: &[u8], limits: &ParseLimits) -> Result<P
 ### 7.2 PR 3 — Bounded Hybrid PDF Extraction (`crates/pdf-renderer`)
 
 ```rust
+pub const DEFAULT_MAX_PDF_BYTES: usize = 25 * 1024 * 1024;
+pub const DEFAULT_MAX_DECOMPRESSED_XML_BYTES: usize = DEFAULT_MAX_XML_BYTES;
+pub const DEFAULT_MAX_EMBEDDED_FILES: usize = 64;
+
+pub struct PdfExtractLimits {
+    pub max_pdf_bytes: usize,
+    pub max_decompressed_xml_bytes: usize,
+    pub max_embedded_files: usize,
+}
+
+pub enum PdfExtractLimitKind {
+    MaxPdfBytes,
+    MaxDecompressedXmlBytes,
+    MaxEmbeddedFiles,
+    MaxXmpBytes,
+    MaxObjStmBytes,
+    MaxObjects,
+    MaxObjectDepth,
+}
+
 pub struct ExtractedXmlAsset {
     pub filename: String,
     pub xml_bytes: Vec<u8>,
     pub af_relationship: Option<String>,
     pub xmp_conformance_level: Option<String>,
     pub xmp_fx_version: Option<String>,
+}
+
+impl ExtractedXmlAsset {
+    pub fn refine_detected_profile(&self, detected: &mut DetectedProfile);
 }
 
 pub fn extract_embedded_xml(pdf_bytes: &[u8]) -> Result<ExtractedXmlAsset, RenderError>;
@@ -191,16 +215,19 @@ pub fn extract_embedded_xml_with_limits(
 ```
 
 - Keeps `lopdf` 100% private inside `crates/pdf-renderer`.
-- Enforces `PdfExtractLimits` (`max_pdf_bytes`, bounded FlateDecode decompression capped at `max_decompressed_xml_bytes`, `max_embedded_files`).
+- Enforces `PdfExtractLimits` (`max_pdf_bytes`, bounded streaming `flate2` `/FlateDecode` decompression capped at `max_decompressed_xml_bytes`, `max_embedded_files`), an RAII-scoped `/ObjStm` load guard, bounded `/Metadata` XMP decompression/inspection, encrypted PDF rejection, and cycle-safe `/AF` + `/Names -> /EmbeddedFiles` (`/Kids`) traversal.
+- Attachment selection priority: reject non-`"INVOICE"` XMP `fx:DocumentType` (e.g., `"ORDER"`), match explicit XMP `fx:DocumentFileName`, match canonical filenames (`factur-x.xml`, `zugferd-invoice.xml`, `xrechnung.xml`), explicitly reject `order-x.xml`, and fall back only to a single unambiguous XML attachment (rejecting 0 or >=2).
 
 ### 7.3 PR 3 — Standalone CLI Integration (`crates/cli`)
 
 - **New subcommand `e-invoice parse`:**
   ```text
-  e-invoice parse --input <XML_OR_PDF> [--input-format auto|xml|pdf] [--out <JSON_PATH>] [--format json|text] [--strict-warnings]
+  e-invoice parse --input <XML_OR_PDF> [--input-format auto|xml|pdf] [--out <JSON_PATH>] [--format json|text] [--envelope] [--strict-warnings]
   ```
-  - Auto-detects PDF (`%PDF-` magic header) vs. CII/UBL XML (root namespace peek), parses into `ParsedInvoice`, and emits canonical `Invoice` JSON (or full `ParsedInvoice` envelope / text summary).
-  - Exit codes: `0` parsed cleanly; `1` operational / I/O / parse / security-limit error; `2` rejected under `--strict-warnings` when parse warnings are present.
-- **Extended existing subcommands (`validate`, `preview-svg`, `compile`):**
-  - `validate --input <JSON_OR_XML_OR_PDF> [--profile <PROFILE_ID>] [--kosit-url <URL>]`: parses XML/PDF inputs first, resolves profile from `--profile` or `detected_profile.profile_id`, and runs Tier-1 or Tier-2 KoSIT validation (exit `0` valid, `1` operational/parse error, `2` compliance failure).
-  - `preview-svg --input <JSON_OR_XML_OR_PDF> [--layout <LAYOUT_JSON>] --out-dir <DIR>`: renders deterministic SVGs directly from parsed inbound XML/PDF invoices via the identical Typst pipeline.
+  - Reads file or `-` stdin with a bounded read cap (`DEFAULT_MAX_PDF_BYTES`), auto-detects PDF (`%PDF-`) vs. CII/UBL XML (dispatched strictly by root namespace/element via `parse_cii` / `parse_ubl`), and refines hybrid Factur-X PDFs to `FacturX1092En16931` via XMP metadata.
+  - Default `--format json` emits canonical `Invoice` `v1.0` JSON directly (pipeable into `e-invoice compile` / `validate`, with non-fatal warnings summarized on `stderr`); `--envelope` emits the full `ParsedInvoice` JSON envelope (`{ invoice, detected_profile, warnings }`); `--format text` prints a concise human-readable summary.
+  - Exit codes: `0` parsed cleanly; `1` operational / I/O / parse / PDF / security-limit error; `2` rejected under `--strict-warnings` when parse warnings are present (writes no `--out` file).
+- **Extended existing subcommands (`validate`, `preview-svg`):**
+  - `validate --input <JSON_OR_XML_OR_PDF> [--input-format auto|json|xml|pdf] [--profile <PROFILE_ID>] [--tier1-only | --kosit-url <URL>] [--format json|text]`: parses XML/PDF inputs first, emits any non-fatal `ParseWarning` notes to `stderr` (keeping `stdout` strictly parseable), resolves `--profile` from explicit override or `detected_profile.profile_id` (`--profile` remains required for JSON inputs), and runs Tier-1 or direct original/extracted XML Tier-2 KoSIT validation with best-effort `SourceMap` resolution (exit `0` valid, `1` operational/parse/syntax-mismatch error, `2` compliance failure).
+  - `preview-svg --input <JSON_OR_XML_OR_PDF> [--input-format auto|json|xml|pdf] [--layout <LAYOUT_JSON>] --out-dir <DIR> [--format text|json]`: renders deterministic per-page SVGs directly from canonical JSON or parsed inbound XML/PDF invoices via the identical Typst pipeline.
+  - `compile` remains strictly canonical-JSON-only so callers explicitly compose `e-invoice parse | e-invoice compile` without silently dropping unmapped-element `ParseWarning`s.

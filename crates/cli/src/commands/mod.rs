@@ -1,6 +1,7 @@
 //! Subcommand dispatch and shared XML compiler wiring.
 
 mod compile;
+mod parse;
 mod preview;
 mod profiles;
 mod schema;
@@ -32,8 +33,9 @@ pub(crate) fn dispatch(
 ) -> Result<CommandOutcome, CliError> {
     match command {
         Command::Compile(args) => compile::run(args, stdout, stderr),
-        Command::Validate(args) => validate::run(args, stdout),
-        Command::PreviewSvg(args) => preview::run(args, stdout),
+        Command::Parse(args) => parse::run(args, stdout, stderr),
+        Command::Validate(args) => validate::run(args, stdout, stderr),
+        Command::PreviewSvg(args) => preview::run(args, stdout, stderr),
         Command::Schema(args) => schema::run(args, stdout),
         Command::Profiles(args) => profiles::run(args, stdout),
     }

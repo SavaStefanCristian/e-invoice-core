@@ -4,6 +4,8 @@
 use e_invoice_schema::ProfileId;
 use thiserror::Error;
 
+use crate::extract::PdfExtractLimitKind;
+
 /// Structured errors returned by `crates/pdf-renderer`.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum RenderError {
@@ -117,5 +119,59 @@ pub enum RenderError {
     XmpMerge {
         /// Underlying XMP merge error description.
         reason: String,
+    },
+
+    /// Inbound hybrid PDF extraction exceeded a configured [`crate::PdfExtractLimits`] security bound.
+    #[error("inbound PDF exceeded {limit} limit: actual {actual} > max {max}")]
+    PdfExtractLimitExceeded {
+        /// Which PDF extraction resource limit was exceeded.
+        limit: PdfExtractLimitKind,
+        /// Observed byte length, count, or depth that triggered rejection.
+        actual: usize,
+        /// Configured maximum permitted bound.
+        max: usize,
+    },
+
+    /// Inbound PDF bytes are malformed, truncated, cyclic, or not a valid PDF document.
+    #[error("invalid PDF document: {reason}")]
+    InvalidPdf {
+        /// Human-readable description of the PDF structural or decoding failure.
+        reason: String,
+    },
+
+    /// Inbound PDF is encrypted (ISO 19005-3 PDF/A-3b forbids encryption).
+    #[error("encrypted PDF documents are not supported for e-invoice XML extraction")]
+    EncryptedPdf,
+
+    /// An embedded PDF stream used an unsupported compression filter or `/DecodeParms` predictor.
+    #[error(
+        "unsupported PDF stream filter `{filter}` (only uncompressed and FlateDecode are permitted)"
+    )]
+    UnsupportedPdfFilter {
+        /// Filter or decode parameter description encountered on the stream.
+        filter: String,
+    },
+
+    /// Valid PDF contained no embedded e-invoice XML attachment.
+    #[error("no embedded e-invoice XML attachment found in PDF")]
+    MissingEmbeddedXml,
+
+    /// PDF contained multiple candidate XML attachments and no XMP metadata disambiguated them.
+    #[error("ambiguous embedded XML attachments in PDF: {}", candidates.join(", "))]
+    AmbiguousEmbeddedXml {
+        /// Deterministically ordered candidate attachment filenames.
+        candidates: Vec<String>,
+    },
+
+    /// PDF embeds a non-invoice hybrid document (e.g., Order-X / `order-x.xml`).
+    #[error(
+        "unsupported embedded hybrid document type `{document_type}`{}",
+        filename.as_deref().map(|f| format!(" (`{f}`)")).unwrap_or_default()
+    )]
+    UnsupportedEmbeddedDocument {
+        /// Detected document type (e.g., `"ORDER"`).
+        document_type: String,
+        /// Embedded filename if known (e.g., `"order-x.xml"`).
+        filename: Option<String>,
     },
 }
