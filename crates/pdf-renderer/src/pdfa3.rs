@@ -16,6 +16,7 @@ use lopdf::{Dictionary, Document, Object, ObjectId, Stream, StringFormat};
 
 use crate::attachment::EmbeddedXmlAsset;
 use crate::error::RenderError;
+use crate::extract::{MAX_XMP_METADATA_BYTES, PdfExtractLimitKind, decode_stream_bounded};
 use crate::xmp::merge_facturx_xmp;
 
 /// Standard 4-byte binary header comment payload (`%âãÏÓ` once `lopdf` prepends `%`).
@@ -302,15 +303,15 @@ fn update_catalog_xmp(
             .map_err(|err| RenderError::XmpMerge {
                 reason: format!("catalog /Metadata object is not a PDF stream: {err}"),
             })?;
-        if stream.is_compressed() {
-            stream
-                .decompressed_content()
-                .map_err(|err| RenderError::XmpMerge {
-                    reason: format!("failed to decompress base XMP metadata stream: {err}"),
-                })?
-        } else {
-            stream.content.clone()
-        }
+        decode_stream_bounded(
+            Some(doc),
+            stream,
+            MAX_XMP_METADATA_BYTES,
+            PdfExtractLimitKind::MaxXmpBytes,
+        )
+        .map_err(|err| RenderError::XmpMerge {
+            reason: format!("failed to decode base XMP metadata stream: {err}"),
+        })?
     };
 
     let existing_xmp =

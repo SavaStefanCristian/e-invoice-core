@@ -60,10 +60,12 @@ quick-xml = "0.41"
 
 # Typst rendering & PDF/A-3b XMP post-processing (private to crates/pdf-renderer)
 # lopdf >= 0.42 fixes RUSTSEC-2026-0187; disable default chrono-clock & rayon (use jiff)
+# flate2 is already locked in Cargo.lock via lopdf/typst and used for bounded FlateDecode extraction
 typst = "0.15"
 typst-pdf = "0.15"
 typst-svg = "0.15"
 lopdf = { version = "0.42", default-features = false, features = ["jiff"] }
+flate2 = "1.1"
 
 # Oracle HTTP client & CLI (reqwest 0.13 uses rustls by default; multipart needed for veraPDF REST)
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "multipart", "rustls"] }

@@ -1,8 +1,8 @@
 # e-invoice-core
 
-Pure-Rust EU e-invoice compiler and compliance toolchain targeting EN 16931 (XRechnung, Factur-X / ZUGFeRD, and Peppol BIS) with deterministic CII/UBL XML generation and sandboxed PDF/A-3b rendering.
+Pure-Rust EU e-invoice compiler, inbound parser, and compliance toolchain targeting EN 16931 (XRechnung, Factur-X / ZUGFeRD, and Peppol BIS) with deterministic CII/UBL XML generation, hardened inbound XML & hybrid PDF/A-3b parsing, and sandboxed PDF/A-3b rendering.
 
-> **Status:** `v0.1.0` (Gates 1–5 complete). All library crates, the standalone `e-invoice` CLI binary, synthetic golden fixtures, and local Docker KoSIT + `veraPDF` compliance tests are implemented. See [`SPEC.md`](SPEC.md) for the full technical specification and [`CHANGELOG.md`](CHANGELOG.md) for release notes.
+> **Status:** Bidirectional EN 16931 support (`v0.1.0` outbound baseline + inbound CII/UBL/PDF parsing on `main` (unreleased)). All library crates, the standalone `e-invoice` CLI binary, synthetic golden fixtures, and local Docker KoSIT + `veraPDF` compliance tests are implemented. See [`SPEC.md`](SPEC.md), [`docs/specs/inbound-parsing.md`](docs/specs/inbound-parsing.md), and [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Roadmap & Acceptance Gates
 
@@ -13,6 +13,7 @@ Pure-Rust EU e-invoice compiler and compliance toolchain targeting EN 16931 (XRe
 | Gate 3 | Pure-Rust Tier-1 validator (`crates/tier1-validator`), CII D16B & UBL 2.1 compilers (`crates/xml-cii`, `crates/xml-ubl`), and `SourceMap` | Complete |
 | Gate 4 | Sandboxed Typst PDF/A-3b & SVG renderer with Factur-X/ZUGFeRD/XRechnung XMP merging (`crates/pdf-renderer`) | Complete |
 | Gate 5 | Standalone `e-invoice` CLI (`crates/cli`), offline & Docker-backed end-to-end tests, and `v0.1.0` documentation | Complete |
+| Inbound Parsing (Unreleased) | Hardened CII D16B & UBL 2.1 XML parsers, bounded hybrid PDF/A-3b XML extraction, and CLI `parse` / inbound `validate` & `preview-svg` | Complete |
 
 ## Supported Profiles (`v0.1.0`)
 
@@ -30,6 +31,8 @@ Pure-Rust EU e-invoice compiler and compliance toolchain targeting EN 16931 (XRe
 ### Prebuilt Binaries (GitHub Releases)
 
 Download the archive for your platform together with `SHA256SUMS.txt` from [GitHub Releases](https://github.com/SavaStefanCristian/e-invoice-core/releases):
+
+> **Note:** Prebuilt `v0.1.0` release binaries cover the outbound compilation and validation baseline. Inbound `e-invoice parse` and XML/PDF support on `validate` / `preview-svg` are currently available when building from `main` (ahead of the next release).
 
 | Platform | Target Triple | Archive |
 | :--- | :--- | :--- |
@@ -75,7 +78,7 @@ cargo install --locked --path crates/cli
 
 ## CLI Usage (`e-invoice`)
 
-All default `validate` and `compile` commands run **100% offline** with zero JVM or Docker calls. Local KoSIT and `veraPDF` oracle checks are strictly opt-in behind `--kosit-url` and `--verify-pdfa`. Parent directories for `--out-xml`, `--out-pdf`, and `schema --out` are created automatically (`out/` is gitignored).
+All default `parse`, `validate`, `preview-svg`, and `compile` commands run **100% offline** with zero JVM or Docker calls. Local KoSIT and `veraPDF` oracle checks are strictly opt-in behind `--kosit-url` and `--verify-pdfa`. Parent directories for `--out`, `--out-xml`, `--out-pdf`, and `schema --out` are created automatically (`out/` is gitignored).
 
 ```bash
 # List registered profiles
@@ -104,9 +107,24 @@ cargo run -p e-invoice-cli -- compile \
   --input - \
   --out-xml - < fixtures/valid/01_standard_domestic_b2b.json > out/xrechnung.xml
 
-# Render deterministic per-page SVG previews (identical Typst pipeline as `compile`)
+# Parse inbound CII XML, UBL 2.1 XML, or hybrid Factur-X/ZUGFeRD PDF/A-3b into canonical JSON
+cargo run -p e-invoice-cli -- parse \
+  --input out/invoice.pdf \
+  --out out/parsed.json
+
+# Parse with full ParsedInvoice envelope (`invoice`, `detected_profile`, `warnings`), reading from stdin
+cargo run -p e-invoice-cli -- parse \
+  --input - \
+  --envelope < out/xrechnung.xml
+
+# Validate inbound XML or hybrid PDF directly (profile auto-detected; pass `--profile` to override)
+cargo run -p e-invoice-cli -- validate \
+  --input out/invoice.pdf \
+  --format text
+
+# Render deterministic per-page SVG previews directly from JSON, XML, or hybrid PDF
 cargo run -p e-invoice-cli -- preview-svg \
-  --input fixtures/valid/01_standard_domestic_b2b.json \
+  --input out/invoice.pdf \
   --out-dir out/preview
 ```
 
@@ -120,6 +138,11 @@ cargo run -p e-invoice-cli -- validate \
   --profile xrechnung-3.0.2-ubl \
   --input fixtures/valid/01_standard_domestic_b2b.json \
   --kosit-url http://127.0.0.1:8081
+
+# Tier-2 KoSIT validation directly on an inbound Factur-X PDF/A-3b (profile auto-detected)
+cargo run -p e-invoice-cli -- validate \
+  --input out/invoice.pdf \
+  --kosit-url http://127.0.0.1:8082
 
 # Tier-2 KoSIT validation for Peppol BIS Billing 3.0 against kosit-peppol (:8083)
 cargo run -p e-invoice-cli -- validate \
@@ -140,19 +163,19 @@ cargo run -p e-invoice-cli -- compile \
 
 ### Exit Codes
 
-* `0` — Success (compiled cleanly, invoice valid, or `--help` / `--version`).
-* `1` — Operational, CLI usage, I/O, malformed/schema-invalid JSON, unsupported asset, or oracle connectivity error.
-* `2` — Compliance or validation failure (structured diagnostics emitted; `compile` writes no output files).
+* `0` — Success (compiled/parsed cleanly, invoice valid, or `--help` / `--version`).
+* `1` — Operational, CLI usage, I/O, malformed/schema-invalid JSON, XML/PDF parse/security-limit, unsupported asset, or oracle connectivity error.
+* `2` — Compliance/validation failure or `parse --strict-warnings` rejection (structured diagnostics emitted; `compile`/`parse` write no output files).
 
 ## Workspace Layout
 
-* `crates/schema` — Canonical EN 16931 JSON schema, fixed-point decimal types, and versioned profile registry
+* `crates/schema` — Canonical EN 16931 JSON schema, fixed-point decimal types, versioned profile registry, and shared inbound parse contract
 * `crates/tier1-validator` — Pure-Rust Tier-1 structural, arithmetic, and profile validator
-* `crates/xml-cii` — UN/CEFACT CII D16B compiler with XPath-to-JSON-Pointer source maps
-* `crates/xml-ubl` — OASIS UBL 2.1 Invoice/CreditNote compiler with source maps
-* `crates/pdf-renderer` — Sandboxed Typst PDF/A-3b and SVG renderer with Factur-X XMP merging
+* `crates/xml-cii` — UN/CEFACT CII D16B compiler (with source maps) and hardened namespace-aware inbound parser
+* `crates/xml-ubl` — OASIS UBL 2.1 Invoice/CreditNote compiler (with source maps) and hardened namespace-aware inbound parser
+* `crates/pdf-renderer` — Sandboxed Typst PDF/A-3b and SVG renderer, Factur-X XMP merger, and bounded hybrid PDF XML extractor
 * `crates/validator-client` — Client for KoSIT Validator and `veraPDF` REST oracles
-* `crates/cli` — Standalone `e-invoice` CLI binary
+* `crates/cli` — Standalone `e-invoice` CLI binary (`compile`, `parse`, `validate`, `preview-svg`, `schema`, `profiles`)
 * `crates/compliance-tests` — Docker-backed integration tests against official compliance oracles
 
 ## Prerequisites

@@ -15,6 +15,54 @@ pub(crate) fn is_stdio_path(path: &Path) -> bool {
     path.as_os_str() == OsStr::new("-")
 }
 
+/// Reads raw bytes from `path` (or from `stdin` when `path` is `-`), capped at `max_bytes`.
+///
+/// Reads at most `max_bytes + 1` bytes so oversized files or unbounded stdin pipes fail cleanly
+/// with [`CliError::InputTooLarge`] without unbounded memory allocation.
+pub(crate) fn read_input_bytes(
+    path: &Path,
+    max_bytes: usize,
+) -> Result<(Vec<u8>, String), CliError> {
+    if is_stdio_path(path) {
+        let mut lock = stdin().lock();
+        read_bounded_stream(&mut lock, "stdin", max_bytes)
+    } else {
+        let label = path.display().to_string();
+        let mut file = fs::File::open(path).map_err(|source| CliError::Io {
+            action: "read",
+            path: label.clone(),
+            source,
+        })?;
+        read_bounded_stream(&mut file, &label, max_bytes)
+    }
+}
+
+fn read_bounded_stream(
+    reader: &mut dyn Read,
+    label: &str,
+    max_bytes: usize,
+) -> Result<(Vec<u8>, String), CliError> {
+    let cap = u64::try_from(max_bytes)
+        .unwrap_or(u64::MAX)
+        .saturating_add(1);
+    let mut limited = reader.take(cap);
+    let mut buf = Vec::new();
+    limited
+        .read_to_end(&mut buf)
+        .map_err(|source| CliError::Io {
+            action: "read",
+            path: label.to_owned(),
+            source,
+        })?;
+    if buf.len() > max_bytes {
+        return Err(CliError::InputTooLarge {
+            path: label.to_owned(),
+            max_bytes,
+        });
+    }
+    Ok((buf, label.to_owned()))
+}
+
 /// Reads a UTF-8 text payload from `path`, or from `stdin` when `path` is `-`.
 pub(crate) fn read_input_to_string(path: &Path) -> Result<(String, String), CliError> {
     if is_stdio_path(path) {

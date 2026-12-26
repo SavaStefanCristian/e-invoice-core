@@ -5,16 +5,16 @@ Open-source, pure-Rust EU e-invoice compiler and PDF/A-3b generator (EN 16931 / 
 ## Repository Scope & Boundary
 - **Open-Source Core Only:** Strictly stateless compilation, Tier-1 Rust validation, Typst PDF/SVG rendering, PDF/A-3b XMP packaging, the KoSIT/veraPDF client, and the CLI.
 - **Hard Exclusion:** Never add SaaS control-plane features here (no SaaS auth, billing, multi-tenancy, PostgreSQL, S3/R2 storage, or web UIs). Those belong exclusively in the private `e-invoice-cloud` repository.
-- **Primary Spec:** Read `@SPEC.md` before designing or modifying schemas, compilers, source maps, or PDF/A-3 pipelines.
+- **Primary Specs:** Read `@SPEC.md` and `@docs/specs/inbound-parsing.md` before designing or modifying schemas, compilers, inbound parsers, source maps, or PDF/A-3 pipelines.
 
 ## Workspace Layout
 - `crates/schema/` — Canonical EN 16931 JSON schema, `rust_decimal` money types, versioned profile registry.
 - `crates/tier1-validator/` — Pure Rust preflight validator (structure, cardinalities, EN 16931 arithmetic).
 - `crates/xml-cii/` & `crates/xml-ubl/` — Deterministic XML emitters, hardened namespace-aware inbound parsers, and XPath-to-JSON-Pointer source maps.
-- `crates/pdf-renderer/` — Sandboxed `PdfRenderer` trait (Typst + PDF/A-3b attachment & XMP merger).
+- `crates/pdf-renderer/` — Sandboxed `PdfRenderer` trait (Typst + PDF/A-3b attachment & XMP merger) and bounded hybrid PDF XML extraction.
 - `crates/validator-client/` — HTTP/CLI client for local KoSIT Validator & `veraPDF` oracle + SVRL normalizer.
 - `crates/compliance-tests/` — Integration test suite executed against the local Docker compliance oracle.
-- `crates/cli/` — Standalone native binary (`compile`, `validate`, `preview-svg`).
+- `crates/cli/` — Standalone native binary (`compile`, `parse`, `validate`, `preview-svg`, `schema`, `profiles`).
 - `compliance/` — Version lockfile (`versions.lock`), checksum-pinned fetch scripts, and Docker Compose oracle.
 - `fixtures/` — Synthetic golden valid and invalid invoice fixtures per profile.
 

@@ -3,7 +3,7 @@
 use std::io;
 
 use e_invoice_pdf::RenderError;
-use e_invoice_schema::{CompileError, SchemaError};
+use e_invoice_schema::{CompileError, ParseError, SchemaError};
 use e_invoice_validator_client::OracleError;
 use thiserror::Error;
 
@@ -48,6 +48,19 @@ pub(crate) enum CliError {
         #[source]
         source: serde_json::Error,
     },
+
+    /// Input payload exceeded the CLI bounded read size limit.
+    #[error("input from `{path}` exceeded maximum allowed size of {max_bytes} bytes")]
+    InputTooLarge {
+        /// Input path or `"stdin"`.
+        path: String,
+        /// Configured hard byte limit.
+        max_bytes: usize,
+    },
+
+    /// Inbound XML parsing, encoding, DTD/entity, or resource-limit failure.
+    #[error(transparent)]
+    Parse(#[from] ParseError),
 
     /// Schema registry or JSON Schema export error.
     #[error(transparent)]

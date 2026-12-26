@@ -1043,3 +1043,719 @@ fn all_template_helpers_multiline_footer_and_contact_variants_never_leak_typst_m
 
     Ok(())
 }
+
+// ---------------------------------------------------------------------------
+// PR 3: Bounded Hybrid PDF XML Extraction & Security Tests
+// ---------------------------------------------------------------------------
+
+fn zlib_compress(data: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
+    use std::io::Write;
+    let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+    enc.write_all(data)?;
+    Ok(enc.finish()?)
+}
+
+/// Builds a minimal valid PDF document with optional `/AF`, `/Names -> /EmbeddedFiles`,
+/// and `/Metadata` XMP objects for targeted extraction and security tests.
+fn build_synthetic_pdf(
+    attachments: &[(&str, Vec<u8>, Option<&str>, bool)],
+    xmp_bytes: Option<(Vec<u8>, bool)>,
+    register_in_af: bool,
+    register_in_names: bool,
+) -> Result<Vec<u8>, Box<dyn Error>> {
+    use lopdf::{Dictionary, Stream, StringFormat};
+
+    let mut doc = Document::with_version("1.7");
+    let pages_id = doc.new_object_id();
+    let page_id = doc.new_object_id();
+
+    let mut page_dict = Dictionary::new();
+    page_dict.set("Type", Object::Name(b"Page".to_vec()));
+    page_dict.set("Parent", Object::Reference(pages_id));
+    page_dict.set(
+        "MediaBox",
+        Object::Array(vec![0.into(), 0.into(), 595.into(), 842.into()]),
+    );
+    doc.objects.insert(page_id, Object::Dictionary(page_dict));
+
+    let mut pages_dict = Dictionary::new();
+    pages_dict.set("Type", Object::Name(b"Pages".to_vec()));
+    pages_dict.set("Kids", Object::Array(vec![Object::Reference(page_id)]));
+    pages_dict.set("Count", Object::Integer(1));
+    doc.objects.insert(pages_id, Object::Dictionary(pages_dict));
+
+    let mut af_refs = Vec::new();
+    let mut name_pairs = Vec::new();
+
+    for (filename, content, subtype, compress) in attachments {
+        let mut ef_dict = Dictionary::new();
+        ef_dict.set("Type", Object::Name(b"EmbeddedFile".to_vec()));
+        if let Some(st) = subtype {
+            ef_dict.set("Subtype", Object::Name(st.as_bytes().to_vec()));
+        }
+        let stream_bytes = if *compress {
+            ef_dict.set("Filter", Object::Name(b"FlateDecode".to_vec()));
+            zlib_compress(content)?
+        } else {
+            content.clone()
+        };
+        let ef_stream = Stream::new(ef_dict, stream_bytes).with_compression(false);
+        let ef_id = doc.add_object(Object::Stream(ef_stream));
+
+        let mut ef_ref_dict = Dictionary::new();
+        ef_ref_dict.set("F", Object::Reference(ef_id));
+        ef_ref_dict.set("UF", Object::Reference(ef_id));
+
+        let mut filespec = Dictionary::new();
+        filespec.set("Type", Object::Name(b"Filespec".to_vec()));
+        filespec.set(
+            "F",
+            Object::String(filename.as_bytes().to_vec(), StringFormat::Literal),
+        );
+        filespec.set(
+            "UF",
+            Object::String(filename.as_bytes().to_vec(), StringFormat::Literal),
+        );
+        filespec.set("AFRelationship", Object::Name(b"Alternative".to_vec()));
+        filespec.set("EF", Object::Dictionary(ef_ref_dict));
+        let fs_id = doc.add_object(Object::Dictionary(filespec));
+
+        af_refs.push(Object::Reference(fs_id));
+        name_pairs.push(Object::String(
+            filename.as_bytes().to_vec(),
+            StringFormat::Literal,
+        ));
+        name_pairs.push(Object::Reference(fs_id));
+    }
+
+    let mut catalog = Dictionary::new();
+    catalog.set("Type", Object::Name(b"Catalog".to_vec()));
+    catalog.set("Pages", Object::Reference(pages_id));
+
+    if register_in_af && !af_refs.is_empty() {
+        catalog.set("AF", Object::Array(af_refs));
+    }
+    if register_in_names && !name_pairs.is_empty() {
+        let mut ef_tree = Dictionary::new();
+        ef_tree.set("Names", Object::Array(name_pairs));
+        let ef_tree_id = doc.add_object(Object::Dictionary(ef_tree));
+
+        let mut names = Dictionary::new();
+        names.set("EmbeddedFiles", Object::Reference(ef_tree_id));
+        let names_id = doc.add_object(Object::Dictionary(names));
+        catalog.set("Names", Object::Reference(names_id));
+    }
+    if let Some((xmp_raw, compress_xmp)) = xmp_bytes {
+        let mut meta_dict = Dictionary::new();
+        meta_dict.set("Type", Object::Name(b"Metadata".to_vec()));
+        meta_dict.set("Subtype", Object::Name(b"XML".to_vec()));
+        let bytes = if compress_xmp {
+            meta_dict.set("Filter", Object::Name(b"FlateDecode".to_vec()));
+            zlib_compress(&xmp_raw)?
+        } else {
+            xmp_raw
+        };
+        let meta_stream = Stream::new(meta_dict, bytes).with_compression(false);
+        let meta_id = doc.add_object(Object::Stream(meta_stream));
+        catalog.set("Metadata", Object::Reference(meta_id));
+    }
+
+    let catalog_id = doc.add_object(Object::Dictionary(catalog));
+    doc.trailer.set("Root", Object::Reference(catalog_id));
+
+    let mut out = Vec::new();
+    doc.save_to(&mut out)?;
+    Ok(out)
+}
+
+#[test]
+fn roundtrip_extracts_facturx_and_xrechnung_pdfs_and_refines_profile() -> Result<(), Box<dyn Error>>
+{
+    use crate::{
+        DEFAULT_MAX_DECOMPRESSED_XML_BYTES, DEFAULT_MAX_EMBEDDED_FILES, DEFAULT_MAX_PDF_BYTES,
+        PdfExtractLimits, extract_embedded_xml, extract_embedded_xml_with_limits,
+    };
+
+    let renderer = TypstPdfRenderer::new()?;
+    let invoice = load_fixture_res("valid/01_standard_domestic_b2b.json")?;
+    let layout = LayoutConfig::default();
+
+    // 1. Factur-X 1.09.2 hybrid PDF -> factur-x.xml + XMP EN 16931 promotes En16931Cii -> FacturX1092En16931
+    let fx_spec = ProfileId::FacturX1092En16931.spec();
+    let fx_compiled = CiiCompiler::new().compile(&invoice, fx_spec)?;
+    let fx_attachment = EmbeddedXmlAsset::from_compiled_xml(&fx_compiled, fx_spec)?;
+    let fx_pdf = renderer.render_pdfa3(&invoice, &layout, &fx_attachment)?;
+
+    let extracted_fx = extract_embedded_xml(&fx_pdf)?;
+    assert_eq!(extracted_fx.filename, "factur-x.xml");
+    assert_eq!(extracted_fx.xml_bytes, fx_compiled.xml_bytes);
+    assert_eq!(extracted_fx.af_relationship.as_deref(), Some("Alternative"));
+    assert_eq!(
+        extracted_fx.xmp_conformance_level.as_deref(),
+        Some("EN 16931")
+    );
+    assert_eq!(extracted_fx.xmp_fx_version.as_deref(), Some("1.0"));
+
+    // Standalone CII XML resolves to En16931Cii; hybrid PDF refinement promotes to FacturX1092En16931.
+    let mut parsed_fx = e_invoice_xml_cii::parse_cii(&extracted_fx.xml_bytes)?;
+    assert_eq!(
+        parsed_fx.detected_profile.profile_id,
+        Some(ProfileId::En16931Cii)
+    );
+    extracted_fx.refine_detected_profile(&mut parsed_fx.detected_profile);
+    assert_eq!(
+        parsed_fx.detected_profile.profile_id,
+        Some(ProfileId::FacturX1092En16931)
+    );
+    assert_eq!(parsed_fx.invoice, invoice);
+
+    // Deduplication check: same Filespec in both /AF and /Names counts as 1 embedded file.
+    let tight_one = PdfExtractLimits {
+        max_pdf_bytes: DEFAULT_MAX_PDF_BYTES,
+        max_decompressed_xml_bytes: DEFAULT_MAX_DECOMPRESSED_XML_BYTES,
+        max_embedded_files: 1,
+    };
+    let extracted_one = extract_embedded_xml_with_limits(&fx_pdf, &tight_one)?;
+    assert_eq!(extracted_one.xml_bytes, fx_compiled.xml_bytes);
+
+    // 2. XRechnung 3.0.2 CII hybrid PDF -> xrechnung.xml + preserves XRechnung302Cii
+    let xr_spec = ProfileId::XRechnung302Cii.spec();
+    let xr_compiled = CiiCompiler::new().compile(&invoice, xr_spec)?;
+    let xr_attachment = EmbeddedXmlAsset::from_compiled_xml(&xr_compiled, xr_spec)?;
+    let xr_pdf = renderer.render_pdfa3(&invoice, &layout, &xr_attachment)?;
+
+    let extracted_xr = extract_embedded_xml(&xr_pdf)?;
+    assert_eq!(extracted_xr.filename, "xrechnung.xml");
+    assert_eq!(extracted_xr.xml_bytes, xr_compiled.xml_bytes);
+    assert_eq!(extracted_xr.af_relationship.as_deref(), Some("Alternative"));
+    assert_eq!(
+        extracted_xr.xmp_conformance_level.as_deref(),
+        Some("XRECHNUNG")
+    );
+    assert_eq!(extracted_xr.xmp_fx_version.as_deref(), Some("3.0"));
+
+    let mut parsed_xr = e_invoice_xml_cii::parse_cii(&extracted_xr.xml_bytes)?;
+    assert_eq!(
+        parsed_xr.detected_profile.profile_id,
+        Some(ProfileId::XRechnung302Cii)
+    );
+    extracted_xr.refine_detected_profile(&mut parsed_xr.detected_profile);
+    assert_eq!(
+        parsed_xr.detected_profile.profile_id,
+        Some(ProfileId::XRechnung302Cii)
+    );
+
+    // Defaults sanity & JSON round-trip of PdfExtractLimits
+    let defaults = PdfExtractLimits::default();
+    assert_eq!(defaults.max_pdf_bytes, DEFAULT_MAX_PDF_BYTES);
+    assert_eq!(
+        defaults.max_decompressed_xml_bytes,
+        DEFAULT_MAX_DECOMPRESSED_XML_BYTES
+    );
+    assert_eq!(defaults.max_embedded_files, DEFAULT_MAX_EMBEDDED_FILES);
+    let limits_json = serde_json::to_string(&defaults)?;
+    let parsed_limits: PdfExtractLimits = serde_json::from_str(&limits_json)?;
+    assert_eq!(parsed_limits, defaults);
+
+    Ok(())
+}
+
+#[test]
+fn extracts_zugferd_rdf_attr_xmp_kids_tree_uncompressed_and_compressed_objstm()
+-> Result<(), Box<dyn Error>> {
+    use crate::extract_embedded_xml;
+    use lopdf::{Dictionary, ObjectStream, SaveOptions, Stream, StringFormat};
+
+    let sample_xml =
+        b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><rsm:CrossIndustryInvoice/>".to_vec();
+
+    // 1. ZUGFeRD 2.0 RDF attribute shorthand + supplementary non-XML attachment + uncompressed stream
+    let zf_xmp = br#"<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+    <rdf:Description rdf:about=""
+      xmlns:zf="urn:ferd:pdfa:CrossIndustryDocument:invoice:2p0#"
+      zf:DocumentType="INVOICE"
+      zf:DocumentFileName="ZUGFeRD-invoice.xml"
+      zf:ConformanceLevel="COMFORT"
+      zf:Version="2p0"/>
+  </rdf:RDF>
+</x:xmpmeta>
+<?xpacket end="w"?>"#
+        .to_vec();
+
+    let zf_pdf = build_synthetic_pdf(
+        &[
+            (
+                "terms.txt",
+                b"Terms & Conditions".to_vec(),
+                Some("text/plain"),
+                false,
+            ),
+            (
+                "ZUGFeRD-invoice.xml",
+                sample_xml.clone(),
+                Some("text/xml"),
+                false,
+            ),
+        ],
+        Some((zf_xmp, false)),
+        false,
+        true,
+    )?;
+
+    let extracted = extract_embedded_xml(&zf_pdf)?;
+    assert_eq!(extracted.filename, "ZUGFeRD-invoice.xml");
+    assert_eq!(extracted.xml_bytes, sample_xml);
+    assert_eq!(extracted.xmp_conformance_level.as_deref(), Some("COMFORT"));
+    assert_eq!(extracted.xmp_fx_version.as_deref(), Some("2p0"));
+
+    // 2. Non-canonical single unambiguous XML attachment fallback (no XMP)
+    let fallback_pdf = build_synthetic_pdf(
+        &[(
+            "supplier-custom.xml",
+            sample_xml.clone(),
+            Some("application/xml"),
+            true,
+        )],
+        None,
+        true,
+        false,
+    )?;
+    let extracted_fb = extract_embedded_xml(&fallback_pdf)?;
+    assert_eq!(extracted_fb.filename, "supplier-custom.xml");
+    assert_eq!(extracted_fb.xml_bytes, sample_xml);
+
+    // 3. Hierarchical /Names -> /EmbeddedFiles -> /Kids tree
+    let mut doc = Document::load_mem(&fallback_pdf)?;
+    let catalog_id = doc.trailer.get(b"Root")?.as_reference()?;
+    let af_arr = doc
+        .get_dictionary(catalog_id)?
+        .get(b"AF")?
+        .as_array()?
+        .clone();
+    let fs_ref = af_arr[0].clone();
+    let mut leaf = Dictionary::new();
+    leaf.set(
+        "Names",
+        Object::Array(vec![
+            Object::String(b"factur-x.xml".to_vec(), StringFormat::Literal),
+            fs_ref,
+        ]),
+    );
+    let leaf_id = doc.add_object(Object::Dictionary(leaf));
+    let mut root_tree = Dictionary::new();
+    root_tree.set("Kids", Object::Array(vec![Object::Reference(leaf_id)]));
+    let root_tree_id = doc.add_object(Object::Dictionary(root_tree));
+    let mut names = Dictionary::new();
+    names.set("EmbeddedFiles", Object::Reference(root_tree_id));
+    let names_id = doc.add_object(Object::Dictionary(names));
+    let cat_mut = doc.get_dictionary_mut(catalog_id)?;
+    cat_mut.remove(b"AF");
+    cat_mut.set("Names", Object::Reference(names_id));
+    let mut kids_pdf = Vec::new();
+    doc.save_to(&mut kids_pdf)?;
+
+    let extracted_kids = extract_embedded_xml(&kids_pdf)?;
+    assert_eq!(extracted_kids.xml_bytes, sample_xml);
+
+    // 4. Positive test: valid PDF 1.5+ with a compressed /ObjStm containing /Filespec + compressed /EmbeddedFile
+    let mut objstm_doc = Document::with_version("1.5");
+    let pages_id = objstm_doc.new_object_id();
+    let page_id = objstm_doc.new_object_id();
+    let mut page_dict = Dictionary::new();
+    page_dict.set("Type", Object::Name(b"Page".to_vec()));
+    page_dict.set("Parent", Object::Reference(pages_id));
+    objstm_doc
+        .objects
+        .insert(page_id, Object::Dictionary(page_dict));
+    let mut pages_dict = Dictionary::new();
+    pages_dict.set("Type", Object::Name(b"Pages".to_vec()));
+    pages_dict.set("Kids", Object::Array(vec![Object::Reference(page_id)]));
+    pages_dict.set("Count", Object::Integer(1));
+    objstm_doc
+        .objects
+        .insert(pages_id, Object::Dictionary(pages_dict));
+
+    let mut ef_dict = Dictionary::new();
+    ef_dict.set("Type", Object::Name(b"EmbeddedFile".to_vec()));
+    ef_dict.set("Subtype", Object::Name(b"text/xml".to_vec()));
+    ef_dict.set("Filter", Object::Name(b"FlateDecode".to_vec()));
+    let ef_stream = Stream::new(ef_dict, zlib_compress(&sample_xml)?).with_compression(false);
+    let ef_id = objstm_doc.add_object(Object::Stream(ef_stream));
+
+    let mut ef_refs = Dictionary::new();
+    ef_refs.set("F", Object::Reference(ef_id));
+    ef_refs.set("UF", Object::Reference(ef_id));
+    let mut filespec = Dictionary::new();
+    filespec.set("Type", Object::Name(b"Filespec".to_vec()));
+    filespec.set(
+        "F",
+        Object::String(b"factur-x.xml".to_vec(), StringFormat::Literal),
+    );
+    filespec.set(
+        "UF",
+        Object::String(b"factur-x.xml".to_vec(), StringFormat::Literal),
+    );
+    filespec.set("AFRelationship", Object::Name(b"Alternative".to_vec()));
+    filespec.set("EF", Object::Dictionary(ef_refs));
+    let fs_id = objstm_doc.add_object(Object::Dictionary(filespec));
+
+    let mut catalog = Dictionary::new();
+    catalog.set("Type", Object::Name(b"Catalog".to_vec()));
+    catalog.set("Pages", Object::Reference(pages_id));
+    catalog.set("AF", Object::Array(vec![Object::Reference(fs_id)]));
+    let catalog_id = objstm_doc.add_object(Object::Dictionary(catalog));
+    objstm_doc
+        .trailer
+        .set("Root", Object::Reference(catalog_id));
+
+    // Pack the Filespec dictionary inside a compressed /ObjStm using lopdf's SaveOptions.
+    let mut objstm_pdf = Vec::new();
+    let save_opts = SaveOptions::builder().use_object_streams(true).build();
+    objstm_doc.save_with_options(&mut objstm_pdf, save_opts)?;
+    // Sanity check that the generated PDF actually contains a compressed /ObjStm.
+    let _ = ObjectStream::builder();
+    assert!(
+        objstm_pdf
+            .windows(b"/ObjStm".len())
+            .any(|w| w == b"/ObjStm"),
+        "expected compressed /ObjStm in synthetic PDF 1.5 document"
+    );
+
+    let extracted_objstm = extract_embedded_xml(&objstm_pdf)?;
+    assert_eq!(extracted_objstm.filename, "factur-x.xml");
+    assert_eq!(extracted_objstm.xml_bytes, sample_xml);
+
+    Ok(())
+}
+
+#[test]
+fn adversarial_pdfs_bombs_filters_encryption_cycles_and_zero_limits_fail_cleanly()
+-> Result<(), Box<dyn Error>> {
+    use crate::{
+        PdfExtractLimitKind, PdfExtractLimits, extract_embedded_xml,
+        extract_embedded_xml_with_limits,
+    };
+    use lopdf::{Dictionary, Stream};
+
+    let sample_xml =
+        b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><rsm:CrossIndustryInvoice/>".to_vec();
+
+    // 1. Empty, non-PDF, and truncated inputs
+    for raw in [
+        b"".as_slice(),
+        b"{\"hello\":1}",
+        b"<Invoice/>",
+        b"%PDF-1.7\n1 0 obj",
+    ] {
+        assert!(matches!(
+            extract_embedded_xml(raw),
+            Err(RenderError::InvalidPdf { .. })
+        ));
+    }
+
+    // 2. Valid PDF with zero attachments -> MissingEmbeddedXml
+    let empty_pdf = build_synthetic_pdf(&[], None, true, true)?;
+    assert_eq!(
+        extract_embedded_xml(&empty_pdf),
+        Err(RenderError::MissingEmbeddedXml)
+    );
+
+    // 3. Order-X attachment and XMP DocumentType=ORDER rejected
+    let orderx_pdf = build_synthetic_pdf(
+        &[("order-x.xml", sample_xml.clone(), Some("text/xml"), true)],
+        None,
+        true,
+        true,
+    )?;
+    assert!(matches!(
+        extract_embedded_xml(&orderx_pdf),
+        Err(RenderError::UnsupportedEmbeddedDocument { .. })
+    ));
+
+    let orderx_xmp = br#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
+  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+    <rdf:Description rdf:about="" xmlns:fx="urn:factur-x:pdfa:CrossIndustryDocument:invoice:1p0#">
+      <fx:DocumentType>ORDER</fx:DocumentType>
+      <fx:DocumentFileName>factur-x.xml</fx:DocumentFileName>
+    </rdf:Description>
+  </rdf:RDF>
+</x:xmpmeta>"#
+        .to_vec();
+    let orderx_xmp_pdf = build_synthetic_pdf(
+        &[("factur-x.xml", sample_xml.clone(), Some("text/xml"), true)],
+        Some((orderx_xmp, false)),
+        true,
+        true,
+    )?;
+    assert!(matches!(
+        extract_embedded_xml(&orderx_xmp_pdf),
+        Err(RenderError::UnsupportedEmbeddedDocument { .. })
+    ));
+
+    // 4. Multiple ambiguous XML attachments (both canonical and non-canonical)
+    let ambig_canon = build_synthetic_pdf(
+        &[
+            ("factur-x.xml", sample_xml.clone(), Some("text/xml"), true),
+            ("xrechnung.xml", sample_xml.clone(), Some("text/xml"), true),
+        ],
+        None,
+        true,
+        true,
+    )?;
+    assert!(matches!(
+        extract_embedded_xml(&ambig_canon),
+        Err(RenderError::AmbiguousEmbeddedXml { .. })
+    ));
+
+    let ambig_generic = build_synthetic_pdf(
+        &[
+            ("a.xml", sample_xml.clone(), Some("text/xml"), true),
+            ("b.xml", sample_xml.clone(), Some("text/xml"), true),
+        ],
+        None,
+        true,
+        true,
+    )?;
+    assert!(matches!(
+        extract_embedded_xml(&ambig_generic),
+        Err(RenderError::AmbiguousEmbeddedXml { .. })
+    ));
+
+    // 5. Raw PDF size cap (max_pdf_bytes, including 0)
+    let valid_pdf = build_synthetic_pdf(
+        &[("factur-x.xml", sample_xml.clone(), Some("text/xml"), true)],
+        None,
+        true,
+        true,
+    )?;
+    for cap in [0usize, 16] {
+        let err = extract_embedded_xml_with_limits(
+            &valid_pdf,
+            &PdfExtractLimits {
+                max_pdf_bytes: cap,
+                ..PdfExtractLimits::default()
+            },
+        );
+        assert!(matches!(
+            err,
+            Err(RenderError::PdfExtractLimitExceeded {
+                limit: PdfExtractLimitKind::MaxPdfBytes,
+                max,
+                ..
+            }) if max == cap
+        ));
+    }
+
+    // 6. Zero / tight max_embedded_files and max_decompressed_xml_bytes (no underflow!)
+    assert!(matches!(
+        extract_embedded_xml_with_limits(
+            &valid_pdf,
+            &PdfExtractLimits {
+                max_embedded_files: 0,
+                ..PdfExtractLimits::default()
+            },
+        ),
+        Err(RenderError::PdfExtractLimitExceeded {
+            limit: PdfExtractLimitKind::MaxEmbeddedFiles,
+            actual: 1,
+            max: 0,
+        })
+    ));
+    assert!(matches!(
+        extract_embedded_xml_with_limits(
+            &valid_pdf,
+            &PdfExtractLimits {
+                max_decompressed_xml_bytes: 0,
+                ..PdfExtractLimits::default()
+            },
+        ),
+        Err(RenderError::PdfExtractLimitExceeded {
+            limit: PdfExtractLimitKind::MaxDecompressedXmlBytes,
+            max: 0,
+            ..
+        })
+    ));
+
+    // 7. Crafted FlateDecode decompression bomb on /EmbeddedFile (20 MiB zeros -> ~20 KiB PDF)
+    let bomb_plain = vec![b'A'; 20 * 1024 * 1024];
+    let bomb_pdf = build_synthetic_pdf(
+        &[("factur-x.xml", bomb_plain, Some("text/xml"), true)],
+        None,
+        true,
+        true,
+    )?;
+    assert!(
+        bomb_pdf.len() < 128 * 1024,
+        "compressed bomb PDF must be tiny ({} bytes) to prove streaming bound",
+        bomb_pdf.len()
+    );
+    assert!(matches!(
+        extract_embedded_xml(&bomb_pdf),
+        Err(RenderError::PdfExtractLimitExceeded {
+            limit: PdfExtractLimitKind::MaxDecompressedXmlBytes,
+            ..
+        })
+    ));
+
+    // 8. Crafted /Metadata XMP FlateDecode bomb (2 MiB zeros -> ~2 KiB)
+    let xmp_bomb_pdf = build_synthetic_pdf(
+        &[("factur-x.xml", sample_xml.clone(), Some("text/xml"), true)],
+        Some((vec![b' '; 2 * 1024 * 1024], true)),
+        true,
+        true,
+    )?;
+    assert!(matches!(
+        extract_embedded_xml(&xmp_bomb_pdf),
+        Err(RenderError::PdfExtractLimitExceeded {
+            limit: PdfExtractLimitKind::MaxXmpBytes,
+            ..
+        })
+    ));
+
+    // 9. Crafted /ObjStm FlateDecode bomb (20 MiB zeros -> ~20 KiB) rejected by RAII load guard,
+    //    and subsequent normal extraction on the same thread succeeds cleanly.
+    //    (`lopdf::Document::save_to` omits manually added `/ObjStm` objects, so save with a
+    //    same-length `/NotStm` marker and patch those 7 bytes to `/ObjStm` preserving xref offsets.)
+    let mut doc_objstm_bomb = Document::load_mem(&valid_pdf)?;
+    let mut objstm_dict = Dictionary::new();
+    objstm_dict.set("Type", Object::Name(b"NotStm".to_vec()));
+    objstm_dict.set("N", Object::Integer(1));
+    objstm_dict.set("First", Object::Integer(4));
+    objstm_dict.set("Filter", Object::Name(b"FlateDecode".to_vec()));
+    let objstm_bomb_stream =
+        Stream::new(objstm_dict, zlib_compress(&vec![b' '; 20 * 1024 * 1024])?)
+            .with_compression(false);
+    doc_objstm_bomb.add_object(Object::Stream(objstm_bomb_stream));
+    let mut objstm_bomb_pdf = Vec::new();
+    doc_objstm_bomb.save_to(&mut objstm_bomb_pdf)?;
+    let marker_pos = objstm_bomb_pdf
+        .windows(b"/NotStm".len())
+        .position(|w| w == b"/NotStm")
+        .ok_or("missing /NotStm marker in synthetic PDF")?;
+    objstm_bomb_pdf[marker_pos..marker_pos + b"/NotStm".len()].copy_from_slice(b"/ObjStm");
+    let objstm_bomb_res = extract_embedded_xml(&objstm_bomb_pdf);
+    assert!(
+        matches!(
+            objstm_bomb_res,
+            Err(RenderError::PdfExtractLimitExceeded {
+                limit: PdfExtractLimitKind::MaxObjStmBytes,
+                ..
+            })
+        ),
+        "expected MaxObjStmBytes for /ObjStm bomb, got: {objstm_bomb_res:?}"
+    );
+    // Verify RAII Drop guard cleared thread-local state cleanly.
+    assert_eq!(extract_embedded_xml(&valid_pdf)?.xml_bytes, sample_xml);
+
+    // 10. XMP DTD injection rejected
+    let dtd_xmp = b"<!DOCTYPE x [<!ENTITY a 'boom'>]><x:xmpmeta/>".to_vec();
+    let dtd_xmp_pdf = build_synthetic_pdf(
+        &[("factur-x.xml", sample_xml.clone(), Some("text/xml"), true)],
+        Some((dtd_xmp, false)),
+        true,
+        true,
+    )?;
+    assert!(matches!(
+        extract_embedded_xml(&dtd_xmp_pdf),
+        Err(RenderError::InvalidPdf { .. })
+    ));
+
+    // 11. Unsupported filters (/LZWDecode, /FlateDecode + /Predictor 12) and /Filter /Crypt
+    for (filter_name, predictor) in [
+        (b"LZWDecode".as_slice(), None),
+        (b"ASCII85Decode".as_slice(), None),
+        (b"FlateDecode".as_slice(), Some(12i64)),
+    ] {
+        let mut doc = Document::load_mem(&valid_pdf)?;
+        for obj in doc.objects.values_mut() {
+            if let Object::Stream(stream) = obj
+                && stream.dict.has_type(b"EmbeddedFile")
+            {
+                stream
+                    .dict
+                    .set("Filter", Object::Name(filter_name.to_vec()));
+                if let Some(p) = predictor {
+                    let mut dp = Dictionary::new();
+                    dp.set("Predictor", Object::Integer(p));
+                    stream.dict.set("DecodeParms", Object::Dictionary(dp));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        doc.save_to(&mut out)?;
+        assert!(matches!(
+            extract_embedded_xml(&out),
+            Err(RenderError::UnsupportedPdfFilter { .. })
+        ));
+    }
+
+    // Encrypted stream filter (/Crypt)
+    let mut doc_crypt = Document::load_mem(&valid_pdf)?;
+    for obj in doc_crypt.objects.values_mut() {
+        if let Object::Stream(stream) = obj
+            && stream.dict.has_type(b"EmbeddedFile")
+        {
+            stream.dict.set("Filter", Object::Name(b"Crypt".to_vec()));
+        }
+    }
+    let mut crypt_pdf = Vec::new();
+    doc_crypt.save_to(&mut crypt_pdf)?;
+    assert_eq!(
+        extract_embedded_xml(&crypt_pdf),
+        Err(RenderError::EncryptedPdf)
+    );
+
+    // Encrypted PDF trailer (/Encrypt)
+    let mut doc_enc = Document::load_mem(&valid_pdf)?;
+    let mut enc_dict = Dictionary::new();
+    enc_dict.set("Filter", Object::Name(b"Standard".to_vec()));
+    enc_dict.set("V", Object::Integer(2));
+    enc_dict.set("R", Object::Integer(3));
+    enc_dict.set("Length", Object::Integer(128));
+    enc_dict.set("P", Object::Integer(-4));
+    enc_dict.set(
+        "O",
+        Object::String(vec![0u8; 32], lopdf::StringFormat::Hexadecimal),
+    );
+    enc_dict.set(
+        "U",
+        Object::String(vec![0u8; 32], lopdf::StringFormat::Hexadecimal),
+    );
+    let enc_id = doc_enc.add_object(Object::Dictionary(enc_dict));
+    doc_enc.trailer.set("Encrypt", Object::Reference(enc_id));
+    let mut enc_pdf = Vec::new();
+    doc_enc.save_to(&mut enc_pdf)?;
+    assert_eq!(
+        extract_embedded_xml(&enc_pdf),
+        Err(RenderError::EncryptedPdf)
+    );
+
+    // 12. Cyclic /Names -> /EmbeddedFiles -> /Kids self-reference fails cleanly without looping
+    let mut doc_cycle = Document::load_mem(&empty_pdf)?;
+    let cat_id = doc_cycle.trailer.get(b"Root")?.as_reference()?;
+    let cycle_tree_id = doc_cycle.new_object_id();
+    let mut cycle_tree = Dictionary::new();
+    cycle_tree.set(
+        "Kids",
+        Object::Array(vec![Object::Reference(cycle_tree_id)]),
+    );
+    doc_cycle
+        .objects
+        .insert(cycle_tree_id, Object::Dictionary(cycle_tree));
+    let mut names = Dictionary::new();
+    names.set("EmbeddedFiles", Object::Reference(cycle_tree_id));
+    let names_id = doc_cycle.add_object(Object::Dictionary(names));
+    doc_cycle
+        .get_dictionary_mut(cat_id)?
+        .set("Names", Object::Reference(names_id));
+    let mut cycle_pdf = Vec::new();
+    doc_cycle.save_to(&mut cycle_pdf)?;
+    assert!(matches!(
+        extract_embedded_xml(&cycle_pdf),
+        Err(RenderError::InvalidPdf { .. })
+    ));
+
+    Ok(())
+}

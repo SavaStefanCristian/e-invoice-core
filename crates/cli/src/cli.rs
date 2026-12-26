@@ -21,14 +21,40 @@ pub(crate) struct Cli {
 pub(crate) enum Command {
     /// Validate and compile a canonical JSON invoice into deterministic XML and/or hybrid PDF/A-3b.
     Compile(CompileArgs),
-    /// Validate a canonical JSON invoice against Tier-1 Rust rules or an explicit KoSIT daemon.
+    /// Parse an inbound EN 16931 CII XML, UBL 2.1 XML, or hybrid PDF/A-3b file into canonical JSON.
+    Parse(ParseArgs),
+    /// Validate a canonical JSON, CII/UBL XML, or hybrid PDF/A-3b invoice against Tier-1 Rust rules or KoSIT.
     Validate(ValidateArgs),
-    /// Render deterministic per-page SVG previews using the identical Typst pipeline as `compile`.
+    /// Render deterministic per-page SVG previews from JSON, CII/UBL XML, or hybrid PDF/A-3b input.
     PreviewSvg(PreviewSvgArgs),
     /// Export the JSON Schema (2020-12) for canonical `Invoice` or `LayoutConfig` JSON documents.
     Schema(SchemaArgs),
     /// List all registered e-invoice profiles from the workspace profile registry.
     Profiles(ProfilesArgs),
+}
+
+/// Input format selector for commands accepting canonical JSON, CII/UBL XML, or hybrid PDF/A-3b.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum InputFormat {
+    /// Auto-detect JSON, XML, or hybrid PDF from input bytes.
+    Auto,
+    /// Canonical EN 16931 `Invoice` `v1.0` JSON.
+    Json,
+    /// Inbound UN/CEFACT CII D16B or OASIS UBL 2.1 XML.
+    Xml,
+    /// Inbound hybrid PDF/A-3b (Factur-X / ZUGFeRD / XRechnung CII).
+    Pdf,
+}
+
+/// Input format selector for `e-invoice parse` (XML or hybrid PDF/A-3b).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum ParseInputFormat {
+    /// Auto-detect XML or hybrid PDF from input bytes.
+    Auto,
+    /// Inbound UN/CEFACT CII D16B or OASIS UBL 2.1 XML.
+    Xml,
+    /// Inbound hybrid PDF/A-3b (Factur-X / ZUGFeRD / XRechnung CII).
+    Pdf,
 }
 
 /// Output format for diagnostic reports and summaries.
@@ -89,22 +115,55 @@ pub(crate) struct CompileArgs {
     pub(crate) format: OutputFormat,
 }
 
+/// Arguments for `e-invoice parse`.
+#[derive(Debug, Args)]
+pub(crate) struct ParseArgs {
+    /// Path to inbound CII XML, UBL 2.1 XML, or hybrid PDF/A-3b file, or `-` to read from stdin.
+    #[arg(short = 'i', long, value_name = "XML_OR_PDF")]
+    pub(crate) input: PathBuf,
+
+    /// Explicitly specify input format instead of auto-detecting PDF vs. XML.
+    #[arg(long, value_enum, default_value_t = ParseInputFormat::Auto)]
+    pub(crate) input_format: ParseInputFormat,
+
+    /// Optional destination file path for JSON output (writes to stdout when omitted or `-`).
+    #[arg(short = 'o', long, value_name = "JSON_PATH")]
+    pub(crate) out: Option<PathBuf>,
+
+    /// Output format (`json` emits canonical Invoice JSON or `--envelope`; `text` prints a summary).
+    #[arg(short = 'f', long, value_enum, default_value_t = OutputFormat::Json)]
+    pub(crate) format: OutputFormat,
+
+    /// Emit the full `ParsedInvoice` JSON envelope (`{ invoice, detected_profile, warnings }`)
+    /// instead of bare canonical `Invoice` JSON.
+    #[arg(long)]
+    pub(crate) envelope: bool,
+
+    /// Exit with code `2` (without writing `--out`) if any non-fatal parse warnings are emitted.
+    #[arg(long)]
+    pub(crate) strict_warnings: bool,
+}
+
 /// Arguments for `e-invoice validate`.
 #[derive(Debug, Args)]
 pub(crate) struct ValidateArgs {
-    /// Target versioned e-invoice profile identifier.
+    /// Target versioned e-invoice profile identifier (required for JSON; optional override for XML/PDF).
     #[arg(short = 'p', long, value_name = "PROFILE_ID", value_parser = profile_value_parser())]
-    pub(crate) profile: ProfileId,
+    pub(crate) profile: Option<ProfileId>,
 
-    /// Path to canonical EN 16931 invoice JSON file, or `-` to read from stdin.
-    #[arg(short = 'i', long, value_name = "INVOICE_JSON")]
+    /// Path to canonical JSON, CII/UBL XML, or hybrid PDF/A-3b invoice file, or `-` to read from stdin.
+    #[arg(short = 'i', long, value_name = "INVOICE_INPUT")]
     pub(crate) input: PathBuf,
+
+    /// Explicitly specify input format instead of auto-detecting JSON, XML, or PDF.
+    #[arg(long, value_enum, default_value_t = InputFormat::Auto)]
+    pub(crate) input_format: InputFormat,
 
     /// Explicitly execute offline pure-Rust Tier-1 validation only (default behavior).
     #[arg(long, conflicts_with = "kosit_url")]
     pub(crate) tier1_only: bool,
 
-    /// Compile XML + source map and validate directly against an explicit KoSIT Validator daemon URL.
+    /// Validate against an explicit KoSIT Validator daemon URL (compiles JSON; sends original/extracted XML directly).
     #[arg(long, value_name = "URL", conflicts_with = "tier1_only")]
     pub(crate) kosit_url: Option<String>,
 
@@ -116,9 +175,13 @@ pub(crate) struct ValidateArgs {
 /// Arguments for `e-invoice preview-svg`.
 #[derive(Debug, Args)]
 pub(crate) struct PreviewSvgArgs {
-    /// Path to canonical EN 16931 invoice JSON file, or `-` to read from stdin.
-    #[arg(short = 'i', long, value_name = "INVOICE_JSON")]
+    /// Path to canonical JSON, CII/UBL XML, or hybrid PDF/A-3b invoice file, or `-` to read from stdin.
+    #[arg(short = 'i', long, value_name = "INVOICE_INPUT")]
     pub(crate) input: PathBuf,
+
+    /// Explicitly specify input format instead of auto-detecting JSON, XML, or PDF.
+    #[arg(long, value_enum, default_value_t = InputFormat::Auto)]
+    pub(crate) input_format: InputFormat,
 
     /// Optional path to `LayoutConfig` JSON file.
     #[arg(short = 'l', long, value_name = "LAYOUT_JSON")]

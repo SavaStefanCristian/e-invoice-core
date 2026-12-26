@@ -12,7 +12,9 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use compliance_tests::{OracleEndpoints, canonical_fixtures_dir};
-use e_invoice_schema::{DiagnosticSource, Severity, ValidationReport, ValidationTier};
+use e_invoice_schema::{
+    DiagnosticSource, ParsedInvoice, ProfileId, Severity, ValidationReport, ValidationTier,
+};
 use lopdf::{Document, Object, ObjectId};
 use serde_json::Value;
 
@@ -583,4 +585,275 @@ fn cli_compile_and_validate_pass_live_kosit_peppol_and_resolve_json_pointers() {
     ]);
     assert_eq!(comp_bad.status.code(), Some(2));
     assert!(!no_write.exists());
+}
+
+#[test]
+fn cli_facturx_compile_parse_recompile_roundtrip_passes_live_kosit_and_verapdf() {
+    let endpoints = OracleEndpoints::from_env();
+    let dir = TempDir::new("inbound-roundtrip-live");
+
+    for (label, rel_fixture) in [
+        ("invoice-380", "valid/01_standard_domestic_b2b.json"),
+        (
+            "credit-note-381",
+            "valid/05_credit_note_381_preceding_ref.json",
+        ),
+    ] {
+        let inv = fixture(rel_fixture);
+        let xml_1 = dir.path().join(format!("{label}/orig.xml"));
+        let pdf_1 = dir.path().join(format!("{label}/orig.pdf"));
+        let parsed_json = dir.path().join(format!("{label}/parsed.json"));
+        let xml_2 = dir.path().join(format!("{label}/recompiled.xml"));
+        let pdf_2 = dir.path().join(format!("{label}/recompiled.pdf"));
+
+        // 1. Compile canonical JSON -> Factur-X CII XML + PDF/A-3b
+        let c1 = run_cli(&[
+            "compile",
+            "--profile",
+            "facturx-1.09.2-en16931",
+            "--input",
+            &inv,
+            "--out-xml",
+            &xml_1.to_string_lossy(),
+            "--out-pdf",
+            &pdf_1.to_string_lossy(),
+        ]);
+        assert_eq!(
+            c1.status.code(),
+            Some(0),
+            "{label}: initial compile failed: {}",
+            String::from_utf8_lossy(&c1.stderr)
+        );
+
+        // 2. Parse hybrid PDF/A-3b -> verify envelope profile detection & emit canonical JSON
+        let env_out = run_cli(&["parse", "--input", &pdf_1.to_string_lossy(), "--envelope"]);
+        assert_eq!(
+            env_out.status.code(),
+            Some(0),
+            "{label}: parse --envelope failed: {}",
+            String::from_utf8_lossy(&env_out.stderr)
+        );
+        let parsed_env: ParsedInvoice =
+            serde_json::from_slice(&env_out.stdout).expect("parse ParsedInvoice JSON");
+        assert_eq!(
+            parsed_env.detected_profile.profile_id,
+            Some(ProfileId::FacturX1092En16931)
+        );
+        assert!(parsed_env.warnings.is_empty());
+
+        let parse_to_file = run_cli(&[
+            "parse",
+            "--input",
+            &pdf_1.to_string_lossy(),
+            "--out",
+            &parsed_json.to_string_lossy(),
+        ]);
+        assert_eq!(parse_to_file.status.code(), Some(0));
+
+        // 3. Re-compile parsed canonical JSON -> CII XML + PDF/A-3b verified by live KoSIT + veraPDF
+        let c2 = run_cli(&[
+            "compile",
+            "--profile",
+            "facturx-1.09.2-en16931",
+            "--input",
+            &parsed_json.to_string_lossy(),
+            "--out-xml",
+            &xml_2.to_string_lossy(),
+            "--out-pdf",
+            &pdf_2.to_string_lossy(),
+            "--kosit-url",
+            &endpoints.kosit_facturx_url,
+            "--verify-pdfa",
+            "--verapdf-url",
+            &endpoints.verapdf_url,
+            "--format",
+            "json",
+        ]);
+        assert_eq!(
+            c2.status.code(),
+            Some(0),
+            "{label}: recompile failed:\nstdout={}\nstderr={}",
+            String::from_utf8_lossy(&c2.stdout),
+            String::from_utf8_lossy(&c2.stderr)
+        );
+        let summary: Value = serde_json::from_slice(&c2.stdout).expect("recompile JSON summary");
+        assert_eq!(summary.get("valid").and_then(Value::as_bool), Some(true));
+
+        // 4. Verify byte-for-byte XML and PDF/A-3b round-trip equality
+        assert_eq!(
+            fs::read(&xml_2).expect("read recompiled xml"),
+            fs::read(&xml_1).expect("read original xml"),
+            "{label}: recompiled CII XML must match original byte-for-byte"
+        );
+        assert_eq!(
+            fs::read(&pdf_2).expect("read recompiled pdf"),
+            fs::read(&pdf_1).expect("read original pdf"),
+            "{label}: recompiled PDF/A-3b must match original byte-for-byte"
+        );
+    }
+}
+
+#[test]
+fn cli_validate_kosit_url_on_inbound_xml_and_hybrid_pdf_with_auto_profile() {
+    let endpoints = OracleEndpoints::from_env();
+    let peppol_url = endpoints
+        .kosit_peppol_url
+        .as_deref()
+        .expect("default kosit_peppol_url should be configured");
+    let dir = TempDir::new("inbound-validate-kosit");
+
+    let valid_inv = fixture("valid/01_standard_domestic_b2b.json");
+    let valid_cn = fixture("valid/05_credit_note_381_preceding_ref.json");
+
+    // Generate valid inbound artifacts across Factur-X PDF, XRechnung CII/UBL, and Peppol UBL.
+    let fx_pdf = dir.path().join("facturx.pdf");
+    let xr_cii = dir.path().join("xrechnung.cii.xml");
+    let xr_ubl_inv = dir.path().join("xrechnung.ubl.xml");
+    let xr_ubl_cn = dir.path().join("xrechnung-cn.ubl.xml");
+    let peppol_ubl = dir.path().join("peppol.ubl.xml");
+
+    for args in [
+        vec![
+            "compile",
+            "--profile",
+            "facturx-1.09.2-en16931",
+            "--input",
+            &valid_inv,
+            "--out-pdf",
+            &fx_pdf.to_string_lossy(),
+        ],
+        vec![
+            "compile",
+            "--profile",
+            "xrechnung-3.0.2-cii",
+            "--input",
+            &valid_inv,
+            "--out-xml",
+            &xr_cii.to_string_lossy(),
+        ],
+        vec![
+            "compile",
+            "--profile",
+            "xrechnung-3.0.2-ubl",
+            "--input",
+            &valid_inv,
+            "--out-xml",
+            &xr_ubl_inv.to_string_lossy(),
+        ],
+        vec![
+            "compile",
+            "--profile",
+            "xrechnung-3.0.2-ubl",
+            "--input",
+            &valid_cn,
+            "--out-xml",
+            &xr_ubl_cn.to_string_lossy(),
+        ],
+        vec![
+            "compile",
+            "--profile",
+            "peppol-bis-3.0",
+            "--input",
+            &valid_inv,
+            "--out-xml",
+            &peppol_ubl.to_string_lossy(),
+        ],
+    ] {
+        let res = run_cli(&args);
+        assert_eq!(
+            res.status.code(),
+            Some(0),
+            "compile fixture {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&res.stderr)
+        );
+    }
+
+    // Validate each inbound artifact directly against its live KoSIT oracle WITHOUT `--profile`.
+    for (artifact, kosit_url, expected_profile) in [
+        (
+            &fx_pdf,
+            endpoints.kosit_facturx_url.as_str(),
+            ProfileId::FacturX1092En16931,
+        ),
+        (
+            &xr_cii,
+            endpoints.kosit_xrechnung_url.as_str(),
+            ProfileId::XRechnung302Cii,
+        ),
+        (
+            &xr_ubl_inv,
+            endpoints.kosit_xrechnung_url.as_str(),
+            ProfileId::XRechnung302Ubl,
+        ),
+        (
+            &xr_ubl_cn,
+            endpoints.kosit_xrechnung_url.as_str(),
+            ProfileId::XRechnung302Ubl,
+        ),
+        (&peppol_ubl, peppol_url, ProfileId::PeppolBis30),
+    ] {
+        let out = run_cli(&[
+            "validate",
+            "--input",
+            &artifact.to_string_lossy(),
+            "--kosit-url",
+            kosit_url,
+            "--format",
+            "json",
+        ]);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "validate {:?} against {kosit_url} failed:\nstdout={}\nstderr={}",
+            artifact,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let report: ValidationReport =
+            serde_json::from_slice(&out.stdout).expect("parse ValidationReport");
+        assert!(report.is_valid());
+        assert_eq!(report.profile, expected_profile);
+        assert_eq!(report.tier, ValidationTier::Tier2Kosit);
+    }
+
+    // Mutate valid inbound XRechnung UBL XML to violate BR-DE-15 -> live KoSIT rejects with exit 2
+    // and resolves `/buyer_reference`.
+    let bad_ubl = dir.path().join("bad-br-de-15.ubl.xml");
+    let raw_ubl = fs::read_to_string(&xr_ubl_inv).expect("read xr ubl");
+    let mutated_ubl = raw_ubl.replacen(
+        "<cbc:BuyerReference>04011000-12345-67</cbc:BuyerReference>",
+        "",
+        1,
+    );
+    assert_ne!(mutated_ubl, raw_ubl, "BR-DE-15 mutation must apply");
+    fs::write(&bad_ubl, mutated_ubl).expect("write bad ubl");
+
+    let bad_out = run_cli(&[
+        "validate",
+        "--input",
+        &bad_ubl.to_string_lossy(),
+        "--kosit-url",
+        &endpoints.kosit_xrechnung_url,
+        "--format",
+        "json",
+    ]);
+    assert_eq!(
+        bad_out.status.code(),
+        Some(2),
+        "expected exit 2 for BR-DE-15, stdout={}, stderr={}",
+        String::from_utf8_lossy(&bad_out.stdout),
+        String::from_utf8_lossy(&bad_out.stderr)
+    );
+    let bad_report: ValidationReport =
+        serde_json::from_slice(&bad_out.stdout).expect("parse bad ValidationReport");
+    assert!(!bad_report.is_valid());
+    assert_eq!(bad_report.tier, ValidationTier::Tier2Kosit);
+    assert_eq!(bad_report.profile, ProfileId::XRechnung302Ubl);
+    assert!(bad_report.diagnostics.iter().any(|d| {
+        d.rule_id == "BR-DE-15"
+            && d.severity == Severity::Error
+            && d.source == DiagnosticSource::Kosit
+            && d.json_pointer.as_deref() == Some("/buyer_reference")
+    }));
 }

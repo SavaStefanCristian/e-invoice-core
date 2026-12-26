@@ -2,7 +2,11 @@
 
 use std::io::Write;
 
-use e_invoice_schema::{Diagnostic, ProfileId, ProfileSpec, Severity, ValidationReport, XmlSyntax};
+use e_invoice_pdf::ExtractedXmlAsset;
+use e_invoice_schema::{
+    Diagnostic, ParseWarning, ParsedInvoice, ProfileId, ProfileSpec, Severity, ValidationReport,
+    XmlSyntax,
+};
 use serde::Serialize;
 
 use crate::cli::OutputFormat;
@@ -225,6 +229,91 @@ pub(crate) fn write_preview_output(
             Ok(())
         }
     }
+}
+
+/// Writes concise non-fatal inbound [`ParseWarning`] lines to `writer` (typically `stderr`).
+pub(crate) fn write_parse_warnings(
+    writer: &mut dyn Write,
+    stream_name: &'static str,
+    warnings: &[ParseWarning],
+) -> Result<(), CliError> {
+    for warning in warnings {
+        write_line_stream(
+            writer,
+            stream_name,
+            &format!(
+                "warning [{}] at {}: {}",
+                warning.kind, warning.xml_xpath, warning.message
+            ),
+        )?;
+    }
+    Ok(())
+}
+
+/// Writes a concise human-readable summary of a parsed inbound XML or hybrid PDF invoice.
+pub(crate) fn write_parse_summary_text(
+    writer: &mut dyn Write,
+    stream_name: &'static str,
+    parsed: &ParsedInvoice,
+    pdf_asset: Option<&ExtractedXmlAsset>,
+    out_path: Option<&str>,
+) -> Result<(), CliError> {
+    let profile_label = parsed
+        .detected_profile
+        .profile_id
+        .map_or("unrecognized", ProfileId::as_str);
+    let mut header = format!(
+        "PARSED | syntax={} | profile={} | id={} | type={} | date={} | payable={} {} | warnings={}",
+        parsed.detected_profile.syntax,
+        profile_label,
+        parsed.invoice.id,
+        parsed.invoice.type_code.as_str(),
+        parsed.invoice.issue_date,
+        parsed.invoice.totals.payable_amount,
+        parsed.invoice.currency_code.as_str(),
+        parsed.warning_count(),
+    );
+    if let Some(dest) = out_path {
+        header.push_str(&format!(" | out={dest}"));
+    }
+    write_line_stream(writer, stream_name, &header)?;
+    write_line_stream(
+        writer,
+        stream_name,
+        &format!(
+            "  customization_id: {}",
+            parsed.detected_profile.customization_id
+        ),
+    )?;
+    if let Some(bp) = parsed.detected_profile.business_process_id.as_deref() {
+        write_line_stream(writer, stream_name, &format!("  business_process_id: {bp}"))?;
+    }
+    if let Some(asset) = pdf_asset {
+        let mut pdf_line = format!("  pdf_attachment: {}", asset.filename);
+        if let Some(rel) = asset.af_relationship.as_deref() {
+            pdf_line.push_str(&format!(" (AFRelationship={rel})"));
+        }
+        if let Some(lvl) = asset.xmp_conformance_level.as_deref() {
+            pdf_line.push_str(&format!(" | xmp_conformance={lvl}"));
+        }
+        if let Some(ver) = asset.xmp_fx_version.as_deref() {
+            pdf_line.push_str(&format!(" | xmp_version={ver}"));
+        }
+        write_line_stream(writer, stream_name, &pdf_line)?;
+    }
+    for warning in &parsed.warnings {
+        write_line_stream(
+            writer,
+            stream_name,
+            &format!("  [WARNING] {} at {}", warning.kind, warning.xml_xpath),
+        )?;
+        write_line_stream(
+            writer,
+            stream_name,
+            &format!("            {}", warning.message),
+        )?;
+    }
+    Ok(())
 }
 
 /// Writes the registered profile summaries in `text` or `json` format.

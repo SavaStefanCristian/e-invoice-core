@@ -1,10 +1,10 @@
 use compliance_tests::{OracleClient, minimal_non_pdfa_pdf_bytes, read_canonical_fixture_raw};
 use e_invoice_pdf::{
     EmbeddedXmlAsset, FontFamily, HexColor, LayoutConfig, Locale, LogoAsset, LogoFormat, PageSize,
-    PdfRenderer, RenderError, ShowColumns, TemplateId, TypstPdfRenderer,
+    PdfRenderer, RenderError, ShowColumns, TemplateId, TypstPdfRenderer, extract_embedded_xml,
 };
 use e_invoice_schema::{Invoice, ProfileId, ValidationTier, XmlCompiler};
-use e_invoice_xml_cii::CiiCompiler;
+use e_invoice_xml_cii::{CiiCompiler, parse_cii};
 use lopdf::{Document, Object, ObjectId};
 
 fn load_canonical_invoice(rel_path: &str) -> Invoice {
@@ -427,6 +427,29 @@ fn all_six_golden_fixtures_produce_deterministic_verapdf_and_kosit_compliant_fac
             "{fixture}: extracted XML must match compiled CII XML byte-for-byte"
         );
 
+        // 3b. Bounded public extraction API parity & Factur-X XMP profile refinement
+        let extracted = extract_embedded_xml(&pdf_a)
+            .unwrap_or_else(|err| panic!("{fixture}: extract_embedded_xml failed: {err}"));
+        assert_eq!(extracted.filename, hybrid.embedded_filename);
+        assert_eq!(extracted.xml_bytes, compiled.xml_bytes);
+        assert_eq!(
+            extracted.af_relationship.as_deref(),
+            Some(hybrid.af_relationship)
+        );
+        assert_eq!(
+            extracted.xmp_conformance_level.as_deref(),
+            Some(hybrid.conformance_level)
+        );
+        assert_eq!(extracted.xmp_fx_version.as_deref(), Some(hybrid.fx_version));
+        let mut parsed = parse_cii(&extracted.xml_bytes)
+            .unwrap_or_else(|err| panic!("{fixture}: parse_cii failed on extracted XML: {err}"));
+        extracted.refine_detected_profile(&mut parsed.detected_profile);
+        assert_eq!(
+            parsed.detected_profile.profile_id,
+            Some(ProfileId::FacturX1092En16931)
+        );
+        assert_eq!(parsed.invoice, invoice);
+
         // 4. Live kosit-facturx (:8082) validation of the extracted XML
         let kosit = oracle
             .validate_xml_detailed(profile, &inspected.xml_bytes, Some(&compiled.source_map))
@@ -632,6 +655,20 @@ fn xrechnung_cii_and_en16931_cii_hybrid_pdfs_pass_verapdf_and_kosit_and_ubl_is_r
             hybrid.fx_version,
         );
         assert_eq!(inspected.xml_bytes, compiled.xml_bytes);
+
+        let extracted = extract_embedded_xml(&pdf_1)
+            .unwrap_or_else(|err| panic!("{profile}: extract_embedded_xml failed: {err}"));
+        assert_eq!(extracted.filename, hybrid.embedded_filename);
+        assert_eq!(extracted.xml_bytes, compiled.xml_bytes);
+        let mut parsed = parse_cii(&extracted.xml_bytes)
+            .unwrap_or_else(|err| panic!("{profile}: parse_cii failed: {err}"));
+        extracted.refine_detected_profile(&mut parsed.detected_profile);
+        let expected_refined = match profile {
+            ProfileId::En16931Cii => ProfileId::FacturX1092En16931,
+            other => other,
+        };
+        assert_eq!(parsed.detected_profile.profile_id, Some(expected_refined));
+        assert_eq!(parsed.invoice, invoice);
 
         let kosit = oracle
             .validate_xml_detailed(profile, &inspected.xml_bytes, Some(&compiled.source_map))

@@ -8,6 +8,7 @@
 mod cli;
 mod commands;
 mod error;
+mod inbound;
 mod io;
 mod output;
 
